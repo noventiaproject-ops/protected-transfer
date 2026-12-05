@@ -94,7 +94,7 @@ Previous recorded binaries (main `1624d6c`, before the declared ids; no longer a
     221f92403938b5c2eafe730fd45d4f187e534aa7757d934748d1b83524807fe8  protected_transfer.so        (6,376 bytes)
     a20a19c393f7b561f5a820c11045b9801e9f5df9fd98051f2baa9778b0c58357  protected_transfer_token.so  (10,872 bytes)
 
-Before that, the SOL binary changed with the on-chain minimum amount (§1.2; previous 6,344-byte build `d0589417…2ba9`). After a deploy, compare the deployed bytes as described in §6. The OtterSec verified badge is mainnet-only, so devnet verification means comparing the bytes yourself.
+Before that, the SOL binary changed with the on-chain minimum amount (§1.2; previous 6,344-byte build `d0589417…2ba9`). After a deploy, compare the deployed bytes as described in §6. OtterSec's verifier also runs for devnet (https://verify-devnet.osec.io): on 5 December 2026 it rebuilt both programs from commit `9df105a5a41e42f4a03bd09aeb908f6f08cd17ae` of this repository and its hashes equal the on-chain ones (`4385bd7f…83ba` for the SOL vault, `bf3daddb…061d` for the token vault), so Solana Explorer shows "Program Source Verified" for both on devnet. That badge says the deployed program was built from this source. It is not an audit, and comparing the bytes yourself stays the direct check.
 
 ### 0.1 Declared program ids (devnet)
 
