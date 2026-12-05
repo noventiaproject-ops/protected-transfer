@@ -8,7 +8,8 @@
 # Run it from the root of a clone of this repository (WSL2 Ubuntu on Windows; Linux; macOS).
 # Needs: bash, git, curl, sha256sum, od, awk, and for steps build/check/publish: Docker.
 # For "fallback": the Solana CLI (Agave 4.3.2 or newer). "status" needs only curl.
-# For "publish": solana-verify built from the commit named in SOLANA_VERIFY_REV below.
+# For "publish": solana-verify built from the commit named in SOLANA_VERIFY_REV below. The remote job is sent
+# with curl, because the devnet verifier refuses a request that has no User-Agent header.
 #
 # Usage: scripts/lean-verify-devnet.sh <step>
 #   selftest   offline: the repo, the verify folders and (if present) the two .so files match what is expected
@@ -18,6 +19,8 @@
 #   check      Docker + devnet: build in the image and compare with the bytes on chain (after the deploy)
 #   fallback   Solana CLI: dump both programs from devnet and hash them by hand (after the deploy)
 #   publish    writes the build record on devnet and asks the devnet verifier to repeat it (see the guard below)
+#              PUBLISH_ONLY=sol or PUBLISH_ONLY=token does one program; PUBLISH_COMMIT names the commit the
+#              deployed programs were built from when HEAD has moved on (default: HEAD).
 set -euo pipefail
 
 # ---- fixed facts ---------------------------------------------------------------------------------------
@@ -43,6 +46,7 @@ IMAGE_DIGEST=sha256:5f780b7f969f4e2ec99d20d63da875690b370b39af2e24df62fb6e4dcf6a
 RPC=${RPC:-https://api.devnet.solana.com}
 SO_DIR=${SO_DIR:-program/build}                           # where your copies of the two .so files are (they are not in git)
 OSEC_DEVNET=https://verify-devnet.osec.io
+USER_AGENT="protected-transfer-verify (+https://github.com/noventiaproject-ops/protected-transfer)"  # the devnet verifier refuses a request with no User-Agent
 SOLANA_VERIFY_REV=64a7fd490b4ea8f8c203d3268c24760529b17208 # Ellipsis-Labs/solana-verifiable-build master, 2026-11-20 (crates.io 0.5.2 refuses devnet)
 
 say()  { printf '%s\n' "$*"; }
@@ -123,7 +127,7 @@ step_status() {
   say "[status] devnet $RPC (read-only)"
   for id in "$SOL_ID" "$TOK_ID"; do
     if [ "$(rpc_account_null "$id")" = yes ]; then say "  $id: no account on devnet yet"; else say "  $id: account exists"; fi
-    say "  OtterSec devnet verifier: $(curl -fsS "$OSEC_DEVNET/status/$id" | tr -d '\n')"
+    say "  OtterSec devnet verifier: $(curl -fsS -A "$USER_AGENT" "$OSEC_DEVNET/status/$id" | tr -d '\n')"
   done
 }
 
@@ -174,24 +178,64 @@ step_fallback() { # no Docker, no Lean: hash what is on chain by hand
   rm -rf "$d"
 }
 
+# One remote job on OtterSec's devnet verifier: it rebuilds the program from the record on chain. It needs no key,
+# only the program id and the uploader's public address. The request carries a User-Agent header because that
+# server answers 403 to a request with none (solana-verify's own "remote submit-job" sends none). A job that fails
+# or a server that does not answer is reported and the script goes on: send the same request again later.
+remote_job() { # program id, uploader address
+  local r job s i
+  r=$(curl -sS -m 60 -A "$USER_AGENT" -X POST "$OSEC_DEVNET/verify-with-signer" -H 'content-type: application/json' \
+        -d "{\"program_id\":\"$1\",\"signer\":\"$2\",\"repository\":\"\",\"commit_hash\":\"\"}" 2>&1) \
+    || { say "  remote job: the verifier could not be reached: $(printf '%s' "$r" | tr -d '\n' | cut -c1-160)"; return 1; }
+  job=$(printf '%s' "$r" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
+  [ -n "$job" ] || { say "  remote job: not started: $(printf '%s' "$r" | tr -d '\n' | cut -c1-160)"; return 1; }
+  say "  remote job $job started; it takes a few minutes"
+  for i in $(seq 1 60); do
+    sleep 15
+    s=$(curl -sS -m 30 -A "$USER_AGENT" "$OSEC_DEVNET/job/$job" 2>/dev/null | tr -d '\n' || true)
+    case "$s" in
+      *'"status":"completed"'*) say "  remote job completed: $(printf '%s' "$s" | cut -c1-260)"; return 0 ;;
+      *'"status":"in_progress"'*|*503*|'') ;;
+      *) say "  remote job ended without a result: $(printf '%s' "$s" | cut -c1-200)"; return 1 ;;
+    esac
+  done
+  say "  remote job $job is still running; read it later at $OSEC_DEVNET/job/$job"; return 1
+}
+
 step_publish() {
   [ "${CONFIRM_PUBLISH:-}" = yes ] || fail "this step writes a record to devnet. Set CONFIRM_PUBLISH=yes to run it."
   [ -n "${UPGRADE_KEYPAIR:-}" ] && [ -r "$UPGRADE_KEYPAIR" ] || fail "set UPGRADE_KEYPAIR to the path of your own existing keypair file (the deployer; this script does not create one)"
-  need git; need docker; need solana-verify
+  case "$UPGRADE_KEYPAIR" in /*) ;; *) fail "give UPGRADE_KEYPAIR as an absolute path" ;; esac
+  case "$UPGRADE_KEYPAIR" in *"'"*) fail "the keypair path holds a quote" ;; esac
+  need git; need docker; need curl; need solana-verify
   [ -n "${REPO_URL:-}" ] || fail "set REPO_URL to the public https URL of the repository that holds this commit"
-  local commit; commit=$(git rev-parse HEAD)
+  local commit; commit=${PUBLISH_COMMIT:-$(git rev-parse HEAD)}
   [ -z "$(git status --porcelain --untracked-files=no)" ] || fail "the working tree has uncommitted changes"
-  git ls-remote "$REPO_URL" 2>/dev/null | grep -q "^$commit" || fail "commit $commit is not visible at $REPO_URL; push this exact commit first"
-  for e in "$SOL_ID:$SOL_NAME:$SOL_DIR" "$TOK_ID:$TOK_NAME:$TOK_DIR"; do
-    IFS=: read -r id name dir <<<"$e"
+  git cat-file -e "$commit^{commit}" 2>/dev/null || fail "commit $commit is not in this clone"
+  git ls-remote "$REPO_URL" 2>/dev/null | grep -q "^$commit" || git merge-base --is-ancestor "$commit" HEAD 2>/dev/null \
+    || fail "commit $commit is not visible at $REPO_URL; push this exact commit first"
+  # solana-verify reads a Solana CLI configuration file before it signs the upload, even when --keypair is given,
+  # and stops with "No such file or directory (os error 2)" when there is none. One is written for this run only:
+  # the devnet URL and the PATH of your keypair, nothing of the key itself. It is removed when the script ends.
+  PUBLISH_WORK=$(mktemp -d); chmod 700 "$PUBLISH_WORK"
+  trap 'rm -rf "$PUBLISH_WORK"' EXIT
+  printf "json_rpc_url: '%s'\nwebsocket_url: ''\nkeypair_path: '%s'\naddress_labels: {}\ncommitment: confirmed\n" "$RPC" "$UPGRADE_KEYPAIR" > "$PUBLISH_WORK/config.yml"
+  local bad=0
+  for e in "sol:$SOL_ID:$SOL_NAME:$SOL_DIR" "token:$TOK_ID:$TOK_NAME:$TOK_DIR"; do
+    IFS=: read -r which id name dir <<<"$e"
+    case "${PUBLISH_ONLY:-both}" in both|"$which") ;; *) say "[publish] $name: skipped (PUBLISH_ONLY=${PUBLISH_ONLY})"; continue ;; esac
     say "[publish] $name ($id) from $REPO_URL @ $commit"
-    solana-verify verify-from-repo -u "$RPC" --program-id "$id" "$REPO_URL" \
-      --commit-hash "$commit" --library-name "$name" --workspace-path "$dir" \
-      --base-image "$IMAGE@$IMAGE_DIGEST" --keypair "$UPGRADE_KEYPAIR"
-    # the tool asks before it writes the record on chain; answer y only if the hashes it printed match
-    solana-verify remote submit-job -u "$RPC" --program-id "$id" --uploader "${UPLOADER:-$DEPLOYER}"
+    # the tool asks before it writes the record on chain; answer y only if the two hashes it printed are equal
+    if solana-verify --config "$PUBLISH_WORK/config.yml" verify-from-repo -u "$RPC" --program-id "$id" "$REPO_URL" \
+         --commit-hash "$commit" --library-name "$name" --workspace-path "$dir" \
+         --base-image "$IMAGE@$IMAGE_DIGEST" --keypair "$UPGRADE_KEYPAIR"; then
+      remote_job "$id" "${UPLOADER:-$DEPLOYER}" || say "  the record is on chain; only the remote job is left for $name"
+    else
+      say "  the record of $name was not written (see the lines above)"; bad=1
+    fi
   done
   step_status
+  return "$bad"
 }
 
 case "${1:-}" in

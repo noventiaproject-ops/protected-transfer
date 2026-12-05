@@ -79,7 +79,9 @@ Release flow (create, then release):
 - create, 2 Dec 2026 19:43:17 Europe/Warsaw: [`4Jhx5ifuNwkHN5mBcmw6kuqNUEgxLCmx49PqhU4966wfxsAQg4royBaRCADUBfErh94ckhuBSHoXnBbYTwiXKAgd`](https://explorer.solana.com/tx/4Jhx5ifuNwkHN5mBcmw6kuqNUEgxLCmx49PqhU4966wfxsAQg4royBaRCADUBfErh94ckhuBSHoXnBbYTwiXKAgd?cluster=devnet)
 - release, 2 Dec 2026 19:44:20 Europe/Warsaw: [`5rNuL6X3ZyRbnxAqbGzj4gxPcxJygPoJ9iH1ZKmSq8aTU2Cgp7HxqAJJEGK9pmWF7HbSZRMvSxhTYQwGt3Y7PG4H`](https://explorer.solana.com/tx/5rNuL6X3ZyRbnxAqbGzj4gxPcxJygPoJ9iH1ZKmSq8aTU2Cgp7HxqAJJEGK9pmWF7HbSZRMvSxhTYQwGt3Y7PG4H?cluster=devnet)
 
-A verified build record (solana-verify / Lean Verify) is published after this repository goes public. The two
+The verified build record (solana-verify / Lean Verify) is published: on 5 December 2026 OtterSec's devnet
+verifier rebuilt both programs from commit `9df105a5a41e42f4a03bd09aeb908f6f08cd17ae` of this repository and its
+hashes equal the on-chain ones, so Solana Explorer shows "Program Source Verified" for both on devnet. The two
 transactions above ran on the build before the 5 December upgrade, which added the security.txt section.
 
 ## What is proven and what is not
@@ -160,7 +162,9 @@ programs (each loaded at its declared id).
 with the bytes on chain: `scripts/lean-verify-devnet.sh status | build | check | fallback`. A match means the bytes
 on chain are the bytes this commit builds. It does not say the code is correct.
 
-A verified build (solana-verify / Lean Verify) is published after this repository goes public.
+The verified build (solana-verify / Lean Verify) is published. Both programs were verified on devnet on
+5 December 2026 from commit `9df105a5a41e42f4a03bd09aeb908f6f08cd17ae`: read it at
+`https://verify-devnet.osec.io/status/<program id>` or on the program's page in Solana Explorer (devnet).
 
 `scripts/deploy-devnet.sh` is the devnet deploy script with a check of the deployed bytes. It is locked to the declared devnet ids,
 needs the Agave CLI 4.3.2 or newer, refuses `--final`, and prints public addresses. It does not create or read
