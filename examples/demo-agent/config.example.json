@@ -1,0 +1,18 @@
+{
+  "rpcUrl": "https://api.devnet.solana.com",
+  "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+  "programId": "REPLACE_WITH_YOUR_DEPLOYED_protected_transfer_token_PROGRAM_ID",
+  "reviewTimerSeconds": 60,
+  "noventia": { "timeoutMs": 10000 },
+  "policy": {
+    "onCheckFailure": "skip",
+    "lookalike": { "high": "oneStep", "medium": "toReview", "onFailure": "toReview" }
+  },
+  "lookalikeMaxSignatures": 200,
+  "createRecipientAta": true,
+  "logFile": "decisions.jsonl",
+  "vaultsFile": "vaults.jsonl",
+  "recipients": [
+    { "address": "REPLACE_WITH_A_DEVNET_RECIPIENT_ADDRESS", "amount": "1.00" }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "name": "@noventia/demo-agent",
+  "version": "0.1.0",
+  "description": "Example payment agent (devnet): Noventia recipient check + lookalike check before each USDC payment; review goes through the protected-transfer token vault",
+  "type": "module",
+  "private": true,
+  "license": "Apache-2.0",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.ts",
+    "agent": "node src/cli.ts"
+  },
+  "dependencies": {
+    "@solana/kit": "^8.6.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "litesvm": "^1.6.2",
+    "typescript": "^5.9.3"
+  },
+  "engines": {
+    "node": ">=22.18"
+  }
+}

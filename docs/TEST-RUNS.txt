@@ -1,0 +1,123 @@
+# Local test runs (2026-12-02, Europe/Warsaw). Offline. The client counts below include tests of vault
+# rotation scripts that were removed from the repository afterwards. The .so files were NOT rebuilt;
+# the copies used have the sha256 recorded in REVIEW.md (6c5fe5db...24b3 and 156bbff8...9cc3).
+
+## cargo run --bin pt-tests (SOL vault)
+PASS create Ok(3970)
+PASS cancel_by_sender_before_timer Ok(353)
+PASS cancel_twice_rejected Err("InstructionError(0, IllegalOwner)")
+PASS cancel_by_other_signer_rejected Err("InstructionError(0, MissingRequiredSignature)")
+PASS cancel_with_sender_not_signing_rejected Err("InstructionError(0, MissingRequiredSignature)")
+PASS release_before_timer_rejected Err("InstructionError(0, InvalidArgument)")
+PASS cancel_after_timer_rejected Err("InstructionError(0, InvalidArgument)")
+PASS release_to_wrong_recipient_rejected Err("InstructionError(0, InvalidArgument)")
+PASS release_with_wrong_sender_rejected Err("InstructionError(0, InvalidArgument)")
+PASS release_by_anyone_after_timer Ok(400)
+PASS release_twice_rejected Err("InstructionError(0, IllegalOwner)")
+PASS create_wrong_bump_rejected Err("InstructionError(0, PrivilegeEscalation)")
+PASS create_non_pda_vault_rejected Err("InstructionError(0, PrivilegeEscalation)")
+PASS create_over_live_vault_rejected Err("InstructionError(0, Custom(0))")
+PASS create_to_self_rejected Err("InstructionError(0, InvalidAccountData)")
+PASS create_zero_delay_rejected Err("InstructionError(0, InvalidArgument)")
+PASS uninitialized_program_account_rejected Err("InstructionError(0, UninitializedAccount)")
+PASS cancel_uninitialized_rejected Err("InstructionError(0, UninitializedAccount)")
+PASS create_too_few_accounts_rejected Err("InstructionError(0, NotEnoughAccountKeys)")
+PASS create_duplicate_system_slot_rejected Err("InstructionError(0, InvalidAccountData)")
+PASS cancel_too_few_accounts_rejected Err("InstructionError(0, NotEnoughAccountKeys)")
+PASS cancel_duplicate_slot_rejected Err("InstructionError(0, InvalidAccountData)")
+PASS release_too_few_accounts_rejected Err("InstructionError(0, NotEnoughAccountKeys)")
+PASS release_duplicate_slot_rejected Err("InstructionError(0, InvalidAccountData)")
+PASS release_after_failed_attempts_still_works Ok(400)
+PASS reclaim_before_timer_rejected Err("InstructionError(0, InvalidArgument)")
+PASS reclaim_one_second_before_7_days_rejected Err("InstructionError(0, InvalidArgument)")
+PASS release_by_anyone_during_7_day_window Ok(400)
+PASS reclaim_too_few_accounts_rejected Err("InstructionError(0, NotEnoughAccountKeys)")
+PASS reclaim_by_non_sender_rejected Err("InstructionError(0, MissingRequiredSignature)")
+PASS reclaim_without_sender_signature_rejected Err("InstructionError(0, MissingRequiredSignature)")
+PASS reclaim_by_sender_after_7_days Ok(361)
+PASS release_after_reclaim_rejected Err("InstructionError(0, IllegalOwner)")
+PASS reclaim_twice_rejected Err("InstructionError(0, IllegalOwner)")
+PASS min_amount_covers_litesvm_rent_exempt_zero 650240
+PASS create_below_min_amount_rejected Err("InstructionError(0, Custom(1))")
+PASS create_1000_lamports_rejected_on_chain Err("InstructionError(0, Custom(1))")
+PASS create_zero_amount_still_rejected Err("InstructionError(0, InvalidArgument)")
+PASS create_exactly_min_amount_accepted Ok(3970)
+PASS release_min_amount_to_brand_new_recipient Ok(400)
+PASS program_loaded_at_declared_id 98nkVrG2a1agCdsSVQxGjJDZsn5kVrjU7paHbUrkpR5D
+PASS create_at_other_program_id_rejected Err("InstructionError(0, IncorrectProgramId)")
+PASS cancel_at_other_program_id_rejected Err("InstructionError(0, IncorrectProgramId)")
+PASS release_at_other_program_id_rejected Err("InstructionError(0, IncorrectProgramId)")
+
+44 passed, 0 failed
+exit 0
+
+## cargo run --bin token (token vault, real SPL Token in LiteSVM)
+PASS token_create Ok(5603)
+PASS token_cancel_by_other_rejected Err("InstructionError(0, InvalidAccountData)")
+PASS token_cancel_refund_to_third_party_token_account_rejected Err("InstructionError(0, InvalidAccountData)")
+PASS token_cancel_wrong_mint_rejected Err("InstructionError(0, InvalidAccountData)")
+PASS token_cancel_by_other_signer_rejected_not_stored_sender Err("InstructionError(0, InvalidArgument)")
+PASS token_cancel_without_sender_signature_rejected Err("InstructionError(0, MissingRequiredSignature)")
+PASS token_close_by_non_authority_rejected_owner_mismatch Err("InstructionError(0, Custom(4))")
+PASS token_close_by_sender_directly_rejected_owner_mismatch Err("InstructionError(0, Custom(4))")
+PASS token_close_live_vault_rejected Err("InstructionError(0, Custom(11))")
+PASS token_cancel_by_sender_closes_vault_rent_to_sender Ok(3161) ta_rent=1488440 st_rent=1503680
+PASS token_cancel_twice_rejected Err("InstructionError(0, IllegalOwner)")
+PASS token_release_before_timer_rejected_vault_stays_open Err("InstructionError(0, InvalidArgument)")
+PASS token_cancel_after_timer_rejected Err("InstructionError(0, InvalidArgument)")
+PASS token_release_to_non_recipient_account_rejected Err("InstructionError(0, InvalidAccountData)")
+PASS token_release_wrong_mint_rejected Err("InstructionError(0, InvalidAccountData)")
+PASS token_release_with_substituted_vault_account_rejected Err("InstructionError(0, InvalidAccountData)")
+PASS token_release_with_third_party_vault_account_rejected Err("InstructionError(0, InvalidAccountData)")
+PASS token_release_with_token2022_program_rejected Err("InstructionError(0, IllegalOwner)")
+PASS token_release_by_anyone_after_timer_closes_vault_rent_to_sender Ok(3129)
+PASS token_release_twice_rejected Err("InstructionError(0, IllegalOwner)")
+PASS token_create_vault_not_owned_by_pda_rejected Err("InstructionError(0, InvalidAccountData)")
+PASS token_create_mint_mismatch_rejected_before_transfer_checked Err("InstructionError(0, InvalidAccountData)")
+PASS token_create_with_token2022_program_rejected Err("InstructionError(0, IncorrectProgramId)")
+PASS token_create_with_token2022_sender_account_rejected Err("InstructionError(0, IllegalOwner)")
+PASS token_create_with_token2022_vault_account_rejected Err("InstructionError(0, IllegalOwner)")
+PASS token_create_zero_delay_rejected Err("InstructionError(0, InvalidArgument)")
+PASS token_release_with_donated_extra_tokens_still_closes Ok(4381)
+PASS control_real_spl_token_rejects_transfer_checked_mint_mismatch Err("InstructionError(0, Custom(3))")
+PASS token_create_too_few_accounts_rejected Err("InstructionError(0, NotEnoughAccountKeys)")
+PASS token_create_duplicate_system_slot_rejected Err("InstructionError(0, InvalidAccountData)")
+PASS token_create_duplicate_token_program_slot_rejected Err("InstructionError(0, InvalidAccountData)")
+PASS token_create_recipient_equals_sender_rejected Err("InstructionError(0, InvalidAccountData)")
+PASS token_cancel_five_accounts_rejected Err("InstructionError(0, NotEnoughAccountKeys)")
+PASS token_cancel_duplicate_token_program_slot_rejected Err("InstructionError(0, InvalidAccountData)")
+PASS token_cancel_duplicate_mint_slot_rejected Err("InstructionError(0, InvalidAccountData)")
+PASS token_release_too_few_accounts_rejected Err("InstructionError(0, NotEnoughAccountKeys)")
+PASS token_release_duplicate_vault_slot_rejected Err("InstructionError(0, InvalidAccountData)")
+PASS token_release_duplicate_token_program_slot_rejected Err("InstructionError(0, InvalidAccountData)")
+PASS token_release_after_failed_attempts_still_works Ok(3129)
+PASS token_freeze_recipient_account_with_real_spl_token Ok(145)
+PASS token_release_to_frozen_recipient_fails Err("InstructionError(0, InvalidAccountData)")
+PASS token_cancel_after_timer_still_rejected Err("InstructionError(0, InvalidArgument)")
+PASS token_reclaim_before_7_days_rejected Err("InstructionError(0, InvalidArgument)")
+PASS token_reclaim_too_few_accounts_rejected Err("InstructionError(0, NotEnoughAccountKeys)")
+PASS token_reclaim_by_non_sender_rejected Err("InstructionError(0, InvalidAccountData)")
+PASS token_reclaim_by_non_sender_to_sender_account_rejected Err("InstructionError(0, InvalidArgument)")
+PASS token_reclaim_without_sender_signature_rejected Err("InstructionError(0, MissingRequiredSignature)")
+PASS token_reclaim_by_sender_after_7_days_closes_vault Ok(3172)
+PASS token_reclaim_twice_rejected Err("InstructionError(0, IllegalOwner)")
+PASS token_release_by_anyone_during_7_day_window Ok(3129)
+PASS token_reclaim_after_release_rejected Err("InstructionError(0, IllegalOwner)")
+PASS token_program_loaded_at_declared_id 8F9a5e1k4VsgUtiT43ZbdrvrRL3Rb8ptumqmqE2aomVo
+PASS token_create_at_other_program_id_rejected Err("InstructionError(0, IncorrectProgramId)")
+PASS token_cancel_at_other_program_id_rejected Err("InstructionError(0, IncorrectProgramId)")
+
+54 passed, 0 failed
+exit 0
+
+## Added 2026-12-02 evening (Europe/Warsaw), program unchanged
+- scripts/mainnet-build.sh --cluster devnet with the devnet ids (temporary copy; lake build, lean-svm build, LiteSVM tests):
+  both .so byte-identical to REVIEW.md (sha256 6c5fe5db...24b3 and 156bbff8...9cc3; Lean Verify 7a7f975b...e8cd and
+  91f8ae17...f7d6); 44 passed / 54 passed. The existing .so files were not modified.
+- client: tsc --noEmit clean; npm test 73 passed, 0 failed.
+
+## Added 2026-12-02 evening (Europe/Warsaw), program unchanged
+- SDK timer policy: default 60 s, minimum 30 s, maximum 86,400 s. New helper chooseTransferPath (allow + complete
+  read -> direct; review or incomplete allow -> vault; block -> block).
+- client: tsc --noEmit clean; npm test 78 passed, 0 failed (timer-limits default 60 / min 30, plus routing.test.ts).
+- examples/demo-agent: npm test 14 passed, 0 failed (reviewTimerSeconds default 60; allow + complete still direct).

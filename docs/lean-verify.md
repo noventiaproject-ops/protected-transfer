@@ -1,0 +1,37 @@
+# Checking the devnet programs with Lean Verify
+
+Lean Verify rebuilds a Solana program written in Lean from its public repository, in a pinned Docker image, and compares the result with the bytes on chain. This repository carries what it needs: one folder per program.
+
+| Program | Devnet address | Folder | Library name |
+| --- | --- | --- | --- |
+| SOL vault | `98nkVrG2a1agCdsSVQxGjJDZsn5kVrjU7paHbUrkpR5D` | `verify-sol/` | `protected_transfer` |
+| Token vault | `8F9a5e1k4VsgUtiT43ZbdrvrRL3Rb8ptumqmqE2aomVo` | `verify-token/` | `protected_transfer_token` |
+
+Each folder holds `build.sh` (runs `lake build`, which checks every proof, builds the program with lean-svm, then adds the security.txt section with the values committed in `program/security-txt.conf`, REVIEW.md §0.2) and the two Cargo files the verifier looks for. There is no Rust in them.
+
+## What the match means
+
+The bytes on chain are the bytes this commit builds. It does not say the code is correct. The proofs in `program/` say what their statements say; read those statements.
+
+## Hashes
+
+The hash Lean Verify compares is the SHA-256 of the program bytes up to the last byte that is not zero. Both programs end in zero bytes, so it differs from the plain `sha256sum` of the `.so` file.
+
+| Program | Size | `sha256sum` of the file | Lean Verify hash |
+| --- | --- | --- | --- |
+| `protected_transfer.so` | 7016 | `b7a9b8e9bae50b3fbe27bc9205c8a0d19e8cb1b3e925dcb9d735bdd78ab62ec9` | `4385bd7f828c76bc1ddf4c97434b7f29b73e1b89625a5609fd9fe4d20e5183ba` |
+| `protected_transfer_token.so` | 11512 | `eb5ad11f166eaf53edcd68101ebaa5497ffa2b626d1466ac798f6a4210705913` | `bf3daddbd3d8e1ca24b2c033fc654ccbd2be90f31f275e9de983bb1aeca2061d` |
+
+Devnet runs these two builds since the upgrade of 5 December 2026. `scripts/lean-verify-devnet.sh check`, run that day at 17:17 UTC, printed the Lean Verify hash above as both "built here" and "on chain" for each program.
+
+## Commands
+
+```sh
+scripts/lean-verify-devnet.sh selftest   # offline
+scripts/lean-verify-devnet.sh status     # read-only: is it on devnet, what does the devnet verifier say
+scripts/lean-verify-devnet.sh build      # Docker: rebuild in the image, compare with the hashes above
+scripts/lean-verify-devnet.sh check      # Docker: compare the rebuild with the bytes on devnet
+scripts/lean-verify-devnet.sh fallback   # Solana CLI only: dump from devnet and hash by hand
+```
+
+Needs Docker for `build` and `check`, and Linux or WSL2.

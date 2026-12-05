@@ -1,0 +1,30 @@
+# dependencies and toolchain caches
+node_modules/
+.lake/
+target/
+
+# build artifacts
+build/
+dist/
+*.so
+*.o
+*.olean
+*.ilean
+*.tsbuildinfo
+
+# keys and local environment: keep out of the repository
+.env
+.env.*
+*.pem
+*keypair*.json
+*-keypair.json
+id.json
+wallet*.json
+*.seed
+*.mnemonic
+
+# misc
+.DS_Store
+*.log
+!docs/**/*.log
+__pycache__/

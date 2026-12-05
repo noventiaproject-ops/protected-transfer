@@ -1,0 +1,17 @@
+name = "protected-transfer"
+version = "0.1.0"
+defaultTargets = ["ProtectedTransfer"]
+
+# lean-svm pinned to the commit the program was built and tested against.
+[[require]]
+name = "lean-svm"
+git = "https://github.com/aeyakovenko/lean-svm"
+rev = "bc9c7a14de2da65a05b34ea42e732fc3f94157cb"
+
+[[lean_lib]]
+name = "ProtectedTransfer"
+
+# Post-link step: adds the security.txt section to a built .so (see SecurityTxt.lean).
+[[lean_exe]]
+name = "security-txt"
+root = "SecurityTxt"

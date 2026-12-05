@@ -1,0 +1,8 @@
+{
+  "_comment": "Public addresses only (no secrets). Source of truth for the devnet program ids. Read by scripts/deploy-devnet.sh, scripts/check-program-ids.py, the LiteSVM tests and the docs. program/ProtectedTransfer/DeclaredId.lean holds the same ids as 4 little-endian u64 words; scripts/check-program-ids.py checks that they agree.",
+  "cluster": "devnet",
+  "genesisHash": "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG",
+  "deployer": "6FswgyFaF2CisNk97caToQZeRyqzHj9qqufSkZL2yu3H",
+  "solProgram": "98nkVrG2a1agCdsSVQxGjJDZsn5kVrjU7paHbUrkpR5D",
+  "tokenProgram": "8F9a5e1k4VsgUtiT43ZbdrvrRL3Rb8ptumqmqE2aomVo"
+}

@@ -1,0 +1,47 @@
+Noventia protected transfer
+Copyright 2026 Noventia (support@noventia.xyz)
+
+Noventia's own code in this repository is licensed under the Apache License, Version 2.0. The full
+text is in LICENSE at the repository root, an unmodified copy of
+https://www.apache.org/licenses/LICENSE-2.0.txt
+(sha256 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30, fetched 2026-12-01).
+Files that carry "SPDX-License-Identifier: Apache-2.0", and files without the header that Noventia wrote,
+are under the same license.
+
+Not licensed as our code: the public addresses in config/devnet-program-ids.json and in the docs are
+identifiers and are not code.
+
+Third-party material follows. lean-svm remains under its own Apache License 2.0 copy in
+LICENSES/lean-svm/LICENSE; that copy and the fetched lean-svm checkout are not changed by LICENSE.
+
+------------------------------------------------------------------------------------------------
+lean-svm
+https://github.com/aeyakovenko/lean-svm
+Pinned commit: bc9c7a14de2da65a05b34ea42e732fc3f94157cb (program/lakefile.toml, program/lake-manifest.json)
+License: Apache License, Version 2.0
+Copyright 2026 lean-svm contributors
+
+The full license text is in LICENSES/lean-svm/LICENSE. It is a byte-for-byte copy of the LICENSE
+file of lean-svm at the pinned commit:
+  https://github.com/aeyakovenko/lean-svm/blob/bc9c7a14de2da65a05b34ea42e732fc3f94157cb/LICENSE
+  sha256 cc1012a2bd755625d30eba375e67075b67d7ee95f458334be642e157ca60b177
+
+How lean-svm is used here:
+- program/build/protected_transfer.so and program/build/protected_transfer_token.so (build outputs,
+  not committed) are compiled
+  with the lean-svm toolchain at the pinned commit (scripts/build-program.sh runs
+  `lake exe lean-svm build ...`).
+- program/ProtectedTransfer/Program.lean and Token.lean `import LeanSVM`, so the LeanSVM library
+  code they use (from the same pinned tree) is compiled into those .so files.
+- lean-svm is fetched by lake into program/.lake/packages/lean-svm; that checkout is not part of
+  this git tree. No lean-svm source file is copied into this repository other than its LICENSE.
+- The lean-svm checkout at the pinned commit has no NOTICE file.
+
+Not covered by this file:
+- lean-svm-jit is not a dependency of the build and is not compiled into either .so file.
+- No license is assigned here to the Lean 4 toolchain (leanprover/lean4:v4.36.0); whether any of
+  its standard-library definitions are lowered into the .so files has not been established.
+- npm and Rust test dependencies are fetched at install time under their own licenses and are
+  not redistributed in this repository.
+
+Details of the license check: REVIEW.md, section 7.
