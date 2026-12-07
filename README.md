@@ -85,6 +85,30 @@ verifier rebuilt both programs from commit `9df105a5a41e42f4a03bd09aeb908f6f08cd
 hashes equal the on-chain ones, so Solana Explorer shows "Program Source Verified" for both on devnet. The two
 transactions above ran on the build before the 5 December upgrade, which added the security.txt section.
 
+## Devnet run of 7 December 2026
+
+Run by the Noventia team on devnet on 7 December 2026 between 20:26 and 20:30 UTC, on the build deployed on
+5 December 2026 (the one with the security.txt section). The sender was the deployer address; the script read each
+result back from the public devnet RPC and its checks passed. The token is a test mint made for this run
+(classic SPL Token, 6 decimals): [`4bQz3hvP87hCc7KakcsFQWihuAGuciBJnaQTPRTEG8E4`](https://explorer.solana.com/address/4bQz3hvP87hCc7KakcsFQWihuAGuciBJnaQTPRTEG8E4?cluster=devnet), set up in [`u2mA5JVe4vfD5X8yNK8mTBYKb2BN6fL5qkC4XZiHPVnznq6jcFhkKXmx694NiVBLvKbweLBzDnCeb8LR6vVpSqg`](https://explorer.solana.com/tx/u2mA5JVe4vfD5X8yNK8mTBYKb2BN6fL5qkC4XZiHPVnznq6jcFhkKXmx694NiVBLvKbweLBzDnCeb8LR6vVpSqg?cluster=devnet).
+
+Token program, 1 token per vault, 30 second timer:
+
+- cancel flow: create [`3K6M5DWUf1dME5xiA4zrDqV5UXyS3irjNru7Piq5EKE7pKJySyo6HELJofnjWhNuhC9CXC1oz48zY3JwKA8iYpZV`](https://explorer.solana.com/tx/3K6M5DWUf1dME5xiA4zrDqV5UXyS3irjNru7Piq5EKE7pKJySyo6HELJofnjWhNuhC9CXC1oz48zY3JwKA8iYpZV?cluster=devnet), cancel [`35fJ3HzvRpqBqQ9RxoBi6UYgx15qrdynpzbsb1QBuSJL4SufvcB9Ve6u6tpyAiSXcS5QfHHmx3aSCvCC9jdLxm1J`](https://explorer.solana.com/tx/35fJ3HzvRpqBqQ9RxoBi6UYgx15qrdynpzbsb1QBuSJL4SufvcB9Ve6u6tpyAiSXcS5QfHHmx3aSCvCC9jdLxm1J?cluster=devnet). The sender held 10 tokens before and 10 after.
+- release flow: create [`4vw5vYsBgLrwBWPirRE3NrxCBfz3oEVRAqscepLT2HBZYtA6q34jDGa5MYxhApAUbJMp4TgkHKbfwZwEGPBkZxdm`](https://explorer.solana.com/tx/4vw5vYsBgLrwBWPirRE3NrxCBfz3oEVRAqscepLT2HBZYtA6q34jDGa5MYxhApAUbJMp4TgkHKbfwZwEGPBkZxdm?cluster=devnet), release [`7gCqz6KQ1W9gbw1Uj8auvNmtaWpT7LyNqRtLfYokE9e11xQBE6BoRC2ccTY586ptr2wf6EAhnaZVkDKeWuKBHbX`](https://explorer.solana.com/tx/7gCqz6KQ1W9gbw1Uj8auvNmtaWpT7LyNqRtLfYokE9e11xQBE6BoRC2ccTY586ptr2wf6EAhnaZVkDKeWuKBHbX?cluster=devnet). The recipient's token account received 1 token.
+- After each flow the state account and the vault token account were closed.
+
+SOL program, 0.01 SOL per vault, 30 second timer:
+
+- cancel flow: create [`5Ji2XBCmxmDe44saeAuyyAFTqb1aWXLRmCiSxtPj7eE1z5tpnfhKVo7BABXzNidrak2S5D1CMuornDF4pKuD4mYR`](https://explorer.solana.com/tx/5Ji2XBCmxmDe44saeAuyyAFTqb1aWXLRmCiSxtPj7eE1z5tpnfhKVo7BABXzNidrak2S5D1CMuornDF4pKuD4mYR?cluster=devnet), cancel [`65tca8EweBEfdET1N3PQ764ZPUTAZX1zQWKTUr1kYXqEtMPjSdcshLxSXZrX3XWmUSXXfCbzx93S5iBeT2NTbY2W`](https://explorer.solana.com/tx/65tca8EweBEfdET1N3PQ764ZPUTAZX1zQWKTUr1kYXqEtMPjSdcshLxSXZrX3XWmUSXXfCbzx93S5iBeT2NTbY2W?cluster=devnet).
+- release flow: create [`5CPfPQNuDLwLroieLriTvvs3mnP8zuip4FqBApWFwtkBLtvx3TfdSM4uA2TvbvVrUaabHGQCynU8gMRiJr3wr9bk`](https://explorer.solana.com/tx/5CPfPQNuDLwLroieLriTvvs3mnP8zuip4FqBApWFwtkBLtvx3TfdSM4uA2TvbvVrUaabHGQCynU8gMRiJr3wr9bk?cluster=devnet), release [`7oXdLWaaKqQqpm1ZqCGvBJ1m2Mj22RLv9YxvVvdaPxKE4wsRpR1JqA3CCvMfwfD3VqQUwQGF5Mp6BFUgFS4dLq7`](https://explorer.solana.com/tx/7oXdLWaaKqQqpm1ZqCGvBJ1m2Mj22RLv9YxvVvdaPxKE4wsRpR1JqA3CCvMfwfD3VqQUwQGF5Mp6BFUgFS4dLq7?cluster=devnet).
+- An earlier start of the same script that day made one more create and cancel pair ([`3mJ7LDh4m8TaLCa1VBQJMhFoPdVD9vZvKLzJjE8Aj8iCfwkp7L8fGsiBxLAgeN394zHLvqqBZhZ66CENyBJT9heA`](https://explorer.solana.com/tx/3mJ7LDh4m8TaLCa1VBQJMhFoPdVD9vZvKLzJjE8Aj8iCfwkp7L8fGsiBxLAgeN394zHLvqqBZhZ66CENyBJT9heA?cluster=devnet), [`4JEC1a2DppjTd3jXGLnTNjQsad4xnmFejbJCU5mWyRpDz2e8SEsySnxo9upEiZdmkVGD6mAT5SNsaydjc9ps2M5e`](https://explorer.solana.com/tx/4JEC1a2DppjTd3jXGLnTNjQsad4xnmFejbJCU5mWyRpDz2e8SEsySnxo9upEiZdmkVGD6mAT5SNsaydjc9ps2M5e?cluster=devnet)) and then
+  stopped on an HTTP 429 answer of the public RPC, with no vault left open.
+
+Vault left open for a reclaim: [`7Phub11A1bcJzD84XSCULBvzRVTwL3QTnjKWcBLYDKvM`](https://explorer.solana.com/address/7Phub11A1bcJzD84XSCULBvzRVTwL3QTnjKWcBLYDKvM?cluster=devnet), 0.001 SOL, created in [`2MXyANEj3boctoCpCMWHnytCUcGbQoHDPHgB499J9k2apv1DY6ChQXAtH8SgBFUDF3c1HYy99biuscp9MnwMEbgW`](https://explorer.solana.com/tx/2MXyANEj3boctoCpCMWHnytCUcGbQoHDPHgB499J9k2apv1DY6ChQXAtH8SgBFUDF3c1HYy99biuscp9MnwMEbgW?cluster=devnet),
+`releaseAt` 2026-12-07T20:29:26Z. The sender can reclaim it from 2026-12-14T20:29:26Z if nobody releases it before
+that. No reclaim has run on devnet yet.
+
 ## What is proven, what is tested, what is trusted
 
 Short version: the Lean proofs are about one Lean function, `payoutStep`. No proof in this repository is about the
@@ -163,8 +187,8 @@ inputs are produced or about what happens to the outputs.
   the whole instruction handler with a vault written directly by the test. It samples the input space and is not a
   proof (REVIEW.md §4.5).
 - **TypeScript clients.** `client/test` runs the SOL and token clients against the compiled programs in LiteSVM.
-- **Devnet.** Four transactions of the SOL program on 2 December 2026: create then cancel, create then release
-  (section "Devnet demo"). On 5 December 2026 a rebuild of both programs from this repository produced the same
+- **Devnet.** The SOL program on 2 December 2026 and both programs on 7 December 2026: create then cancel, create
+  then release (sections "Devnet demo" and "Devnet run of 7 December 2026"). On 5 December 2026 a rebuild of both programs from this repository produced the same
   hashes as the bytes on chain (section "Check the bytes on chain"). A hash match says which code runs. It does not
   say the code is correct.
 
@@ -196,7 +220,7 @@ Neither proven nor tested, or tested in part:
 - No theorem is specific to the token program. It calls the same `payoutStep` with the vault's token balance; the
   token transfers, the close of the vault token account and the checks around them are tested, not proven.
 - `create` has no theorem and is outside the differential test.
-- This repository records no devnet transaction of the token program and no devnet reclaim.
+- No reclaim has run on devnet. One SOL vault is left open for it (section "Devnet run of 7 December 2026").
 - A vault token account frozen by the mint's freeze authority, a closed recipient token account, a `rent` argument
   below the rent-exempt minimum, and vaults at a non-canonical bump are untested.
 - No fuzzing of the handlers or of account inputs, and no compute budget stress test.

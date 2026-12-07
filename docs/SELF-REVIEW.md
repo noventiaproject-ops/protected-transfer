@@ -96,7 +96,7 @@ They do not say anything about: the handlers, which accounts receive the numbers
 1. **The step from the proof to the accounts.** "Funds go only to the stored sender or recipient" is proved for the numbers and rests on code review plus tests for the accounts that receive them (`P:116-117`, `P:169`, `P:181`; `T:206-207`, `T:233`, `T:253`).
 2. **Compiler and loader.** The `.so` is trusted to behave like the Lean definitions. The differential test (271,135 cases, 0 mismatches, REVIEW.md §4.5) is evidence for these two binaries only. Third-party work found silent miscompilations in lean-svm earlier (REVIEW.md §5 item 4); more may exist.
 3. **CPI effects.** lean-svm models a CPI as a stub, so the effect of `CloseAccount`, `TransferChecked` and the system calls is assumed and checked in LiteSVM with the real SPL Token program.
-4. **No fuzzing of handlers, no compute-budget stress test, no automated test against a real upgradeable-loader deploy** (REVIEW.md §5 item 11). Devnet runs so far (updated 7 December 2026): the SOL program ran create then cancel and create then release on 2 December 2026 (README "Devnet demo"); there is no devnet run of the token program and no devnet reclaim.
+4. **No fuzzing of handlers, no compute-budget stress test, no automated test against a real upgradeable-loader deploy** (REVIEW.md §5 item 11). Devnet runs so far (updated 7 December 2026): the SOL program ran create then cancel and create then release on 2 December 2026 (README "Devnet demo"), and both programs ran the same two flows on 7 December 2026 (README "Devnet run of 7 December 2026"); there is no devnet reclaim yet.
 
 ## 5. Honest gaps (read all of it)
 
