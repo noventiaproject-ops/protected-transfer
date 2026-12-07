@@ -3,7 +3,8 @@
 Noventia starts on Solana. This repository holds two on-chain programs that make a payment reversible for a short
 time: the sender locks funds in a vault with a timer, can cancel before the timer ends, and anyone can pay the
 funds out to the recipient after it ends. The programs are written in Lean 4, compiled to sBPF with
-[lean-svm](https://github.com/aeyakovenko/lean-svm), and the payout decision is covered by Lean proofs.
+[lean-svm](https://github.com/aeyakovenko/lean-svm). The payout rules are proven in Lean (model level); the compiled
+programs are tested. See [what is proven, tested and trusted](#what-is-proven-what-is-tested-what-is-trusted).
 
 **Status: devnet prototype.** No third-party audit has been done. There is no Noventia token today.
 
@@ -118,9 +119,31 @@ In addition, `program/tests/lean/PayoutDiffEdges.lean` holds 6,240 statements of
 `example : run ... = ... := by decide`. Each one is a kernel-checked evaluation of `payoutStep` on one concrete input.
 
 Markers of unfinished or unchecked proofs: a search of every `.lean` file under `program/` for `sorry`, `admit`,
-`axiom`, `native_decide`, `unsafe`, `partial` and `implemented_by` finds no occurrence. `program/Axioms.lean` prints
-the axioms each theorem depends on during the build; the expected output is the three standard Lean axioms
-(`propext`, `Classical.choice`, `Quot.sound`), and none for the two theorems proved by `decide`.
+`axiom`, `native_decide`, `unsafe`, `partial` and `implemented_by` finds no occurrence.
+
+Build and axiom report, run on 7 December 2026 at commit `25e49f59bbb15e609157e480dd48d48727a5cfe3` with Lean 4.36.0 and
+lean-svm `bc9c7a14de2da65a05b34ea42e732fc3f94157cb`. `lake build` ended with "Build completed successfully (49 jobs)".
+`lake env lean Axioms.lean` printed:
+
+```
+'ProtectedTransfer.Verify.cancel_requires_sender' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ProtectedTransfer.Verify.cancel_pays_only_sender' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ProtectedTransfer.Verify.release_after_timer' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ProtectedTransfer.Verify.payout_conserves' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ProtectedTransfer.Verify.only_cancel_release_or_reclaim' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ProtectedTransfer.Verify.payout_drains_vault' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ProtectedTransfer.Verify.reclaimDelay_eq' does not depend on any axioms
+'ProtectedTransfer.Verify.reclaim_requires_sender_and_delay' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ProtectedTransfer.Verify.reclaim_pays_only_sender' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ProtectedTransfer.Verify.reclaim_before_delay_rejected' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ProtectedTransfer.Verify.reclaim_non_sender_rejected' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ProtectedTransfer.Verify.cancel_non_sender_rejected' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ProtectedTransfer.Verify.minAmount_ge_legacy_rent_exempt_zero' does not depend on any axioms
+```
+
+`propext`, `Classical.choice` and `Quot.sound` are the three standard Lean axioms. `payoutStep_ok` and the helper
+lemmas have no line of their own; the theorems above depend on them, so their axioms are included. In the same run
+`lake env lean tests/lean/PayoutDiffEdges.lean` checked the 6,240 evaluations with no error.
 
 What these proofs are about: the Lean definition, evaluated in lean-svm's model of a Solana program (`SolanaM`
 over `SvmState`). They say what the decision function returns for given inputs. They say nothing about how the

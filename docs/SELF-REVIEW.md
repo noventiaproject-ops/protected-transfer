@@ -96,7 +96,7 @@ They do not say anything about: the handlers, which accounts receive the numbers
 1. **The step from the proof to the accounts.** "Funds go only to the stored sender or recipient" is proved for the numbers and rests on code review plus tests for the accounts that receive them (`P:116-117`, `P:169`, `P:181`; `T:206-207`, `T:233`, `T:253`).
 2. **Compiler and loader.** The `.so` is trusted to behave like the Lean definitions. The differential test (271,135 cases, 0 mismatches, REVIEW.md §4.5) is evidence for these two binaries only. Third-party work found silent miscompilations in lean-svm earlier (REVIEW.md §5 item 4); more may exist.
 3. **CPI effects.** lean-svm models a CPI as a stub, so the effect of `CloseAccount`, `TransferChecked` and the system calls is assumed and checked in LiteSVM with the real SPL Token program.
-4. **No fuzzing of handlers, no compute-budget stress test, no real upgradeable-loader deploy, no devnet run** (REVIEW.md §5 item 11).
+4. **No fuzzing of handlers, no compute-budget stress test, no automated test against a real upgradeable-loader deploy** (REVIEW.md §5 item 11). Devnet runs so far (updated 7 December 2026): the SOL program ran create then cancel and create then release on 2 December 2026 (README "Devnet demo"); there is no devnet run of the token program and no devnet reclaim.
 
 ## 5. Honest gaps (read all of it)
 
@@ -116,7 +116,7 @@ Funds could leave or become stuck in ways the programs do not govern:
 12. **Hypothetical clocks** (0, negative, `i64::MAX`) are tested only on the timer branch and cannot occur on a real cluster today.
 13. **Signatures.** Every test runs with signature verification off. Real signature checking is the runtime's job.
 14. **Differential test limits.** Op 0, ops 4 and above, and a zero SOL vault balance cannot reach `payoutStep` in the `.so` and were not compared.
-15. **Mainnet.** Neither program exists on any cluster yet (read-only check on 2026-12-02, see section 6). The current build accepts only the devnet ids, so it cannot run at a mainnet address.
+15. **Mainnet.** Neither program exists on mainnet (read-only check on 2026-12-02, see section 6; both were deployed to devnet later that day). The current build accepts only the devnet ids, so it cannot run at a mainnet address.
 16. **No third-party review.** Nothing in this document replaces one.
 17. **Clock.** `releaseAt` follows the cluster clock (validator-voted `unix_timestamp`), which can differ from UTC wall time by some seconds; the stored value counts.
 
