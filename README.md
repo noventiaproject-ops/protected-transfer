@@ -84,17 +84,103 @@ verifier rebuilt both programs from commit `9df105a5a41e42f4a03bd09aeb908f6f08cd
 hashes equal the on-chain ones, so Solana Explorer shows "Program Source Verified" for both on devnet. The two
 transactions above ran on the build before the 5 December upgrade, which added the security.txt section.
 
-## What is proven and what is not
+## What is proven, what is tested, what is trusted
 
-- `program/ProtectedTransfer/Verify.lean` proves statements about `payoutStep`, the pure function that decides who
-  gets what: who can cancel and when, that release needs the timer to have ended, that reclaim needs the sender and
-  seven days, and that the payouts add up to the vault balance. Axioms used: `propext`, `Classical.choice`,
-  `Quot.sound` (`program/Axioms.lean`).
-- The account wiring, the clock read, the system and token program calls (CPIs) and the compiler are **not**
-  proven. They are covered by 44 (SOL) and 54 (token) LiteSVM tests, a differential test of `payoutStep` against
-  both `.so` files (271,135 cases, 0 mismatches), and code review notes.
-- The full list of gaps is in [REVIEW.md §5](REVIEW.md#5-not-proven--not-tested-read-all-of-it). Every way funds can
-  leave a vault is mapped in [docs/SELF-REVIEW.md](docs/SELF-REVIEW.md).
+Short version: the Lean proofs are about one Lean function, `payoutStep`. No proof in this repository is about the
+compiled sBPF bytecode, the instruction handlers or the token program as a whole. Those parts rest on tests and on
+the assumptions listed under "Trusted".
+
+### Proven
+
+Checked by the Lean kernel each time `lake build` runs (`scripts/build-program.sh`). Every theorem is in
+`program/ProtectedTransfer/Verify.lean` and is a statement about `payoutStep` (`program/ProtectedTransfer/Program.lean`),
+the function both programs call to decide how a vault balance is split between recipient and sender. `senderOk`
+is the input flag that the handlers set to "the key equals the stored sender and it signed".
+
+| Theorem | What it states |
+|---|---|
+| `cancel_requires_sender` | If a cancel succeeds, `senderOk` was true and `now < releaseAt`. |
+| `cancel_non_sender_rejected` | With `senderOk` false, a cancel fails. |
+| `cancel_pays_only_sender` | If a cancel succeeds, the recipient share is 0 and the sender share is the whole balance. |
+| `release_after_timer` | If a release succeeds, `releaseAt <= now` and the recipient share equals `amount`. |
+| `reclaim_requires_sender_and_delay` | If a reclaim succeeds, `senderOk` was true and `releaseAt + 604,800 <= now`, counted without wrap-around. |
+| `reclaim_before_delay_rejected` | Before `releaseAt + 604,800` seconds, a reclaim fails. |
+| `reclaim_non_sender_rejected` | With `senderOk` false, a reclaim fails. |
+| `reclaim_pays_only_sender` | If a reclaim succeeds, the recipient share is 0 and the sender share is the whole balance. |
+| `payout_conserves` | On success the two shares add up to the vault balance exactly (as natural numbers), and the model state is unchanged. |
+| `payout_drains_vault` | On success, taking out both shares leaves 0, with no underflow at either step. |
+| `only_cancel_release_or_reclaim` | On success the instruction code is cancel, release or reclaim. |
+| `reclaimDelay_eq` | The constant `reclaimDelay` equals 604,800 (7 days in seconds). |
+| `minAmount_ge_legacy_rent_exempt_zero` | The constant `minAmount` is at least 890,880, and 128 * 6,960 = 890,880. A fact about two constants. |
+| `payoutStep_ok` and five helper lemmas | The case split of a successful `payoutStep` that the theorems above use. |
+
+In addition, `program/tests/lean/PayoutDiffEdges.lean` holds 6,240 statements of the form
+`example : run ... = ... := by decide`. Each one is a kernel-checked evaluation of `payoutStep` on one concrete input.
+
+Markers of unfinished or unchecked proofs: a search of every `.lean` file under `program/` for `sorry`, `admit`,
+`axiom`, `native_decide`, `unsafe`, `partial` and `implemented_by` finds no occurrence. `program/Axioms.lean` prints
+the axioms each theorem depends on during the build; the expected output is the three standard Lean axioms
+(`propext`, `Classical.choice`, `Quot.sound`), and none for the two theorems proved by `decide`.
+
+What these proofs are about: the Lean definition, evaluated in lean-svm's model of a Solana program (`SolanaM`
+over `SvmState`). They say what the decision function returns for given inputs. They say nothing about how the
+inputs are produced or about what happens to the outputs.
+
+### Tested
+
+- **LiteSVM, compiled programs.** 44 tests of the SOL program (`program/tests/src/main.rs`) and 54 tests of the token
+  program (`program/tests/src/bin/token.rs`), run against the built `.so` files, the token ones with the SPL Token
+  program bundled in LiteSVM. They cover the account checks, wrong signer, wrong recipient, wrong mint, duplicate
+  account slots, the timer boundaries, reclaim after 7 days, Token-2022 rejection and the declared program id.
+  Signature verification is off and the clock is set by the test. The names and results are in `docs/TEST-RUNS.txt`
+  and REVIEW.md §4.
+- **Lean definition against the compiled programs.** `scripts/test-payout-diff.sh` compares `payoutStep` as Lean
+  evaluates it with what both `.so` files do for cancel, release and reclaim: 271,135 cases compared, 0 mismatches
+  (run of 1 December 2026, seed 20261201, on the build without the security.txt section). Each case goes through
+  the whole instruction handler with a vault written directly by the test. It samples the input space and is not a
+  proof (REVIEW.md §4.5).
+- **TypeScript clients.** `client/test` runs the SOL and token clients against the compiled programs in LiteSVM.
+- **Devnet.** Four transactions of the SOL program on 2 December 2026: create then cancel, create then release
+  (section "Devnet demo"). On 5 December 2026 a rebuild of both programs from this repository produced the same
+  hashes as the bytes on chain (section "Check the bytes on chain"). A hash match says which code runs. It does not
+  say the code is correct.
+
+### Trusted
+
+Taken as given, with no proof here:
+
+- **The compiler.** lean-svm (pinned commit in `program/lakefile.toml`) translates the Lean definitions to sBPF.
+  That translation is not proven end to end. lean-svm contains lemmas about individual compiler steps; we found no
+  theorem there stating that a compiled program behaves as its Lean definition, and we did not re-check its lemmas.
+  The LEMMA project reported two miscompilations in upstream lean-svm (REVIEW.md §5 item 4). The differential test
+  above is the evidence we have for these two binaries.
+- **The model.** The proofs hold in lean-svm's `SolanaM` and `SvmState` definitions. A call into another program
+  (CPI) is a stub in that model.
+- **Lean.** The Lean 4 kernel and toolchain (`program/lean-toolchain`) and the three standard axioms.
+- **The Solana runtime.** sBPF v3 execution, the loader input (signer and writable flags, duplicate markers, the
+  program id), the address check on signed CPIs that ties a vault to its seeds, the Clock sysvar and the rent rules.
+- **Other programs.** The System program and the classic SPL Token program (`TransferChecked`, `CloseAccount`).
+- **The upgrade authority.** Both programs are upgradeable; the holder of that key can replace the code.
+- **LiteSVM** as a stand-in for a validator in the local tests.
+
+### Not covered
+
+Neither proven nor tested, or tested in part:
+
+- No theorem is about the handlers (`create`, `cancel`, `release`, `settle`): that `senderOk` is computed from the
+  stored sender and the signer flag, that the two shares are credited to the stored recipient and sender, the
+  account checks, the clock read. This wiring is read in review and exercised by the LiteSVM tests.
+- No theorem is specific to the token program. It calls the same `payoutStep` with the vault's token balance; the
+  token transfers, the close of the vault token account and the checks around them are tested, not proven.
+- `create` has no theorem and is outside the differential test.
+- This repository records no devnet transaction of the token program and no devnet reclaim.
+- A vault token account frozen by the mint's freeze authority, a closed recipient token account, a `rent` argument
+  below the rent-exempt minimum, and vaults at a non-canonical bump are untested.
+- No fuzzing of the handlers or of account inputs, and no compute budget stress test.
+- No third-party audit. Nothing is deployed on mainnet.
+
+The full list with details is in [REVIEW.md §5](REVIEW.md#5-not-proven--not-tested-read-all-of-it). Every way funds can
+leave a vault is mapped in [docs/SELF-REVIEW.md](docs/SELF-REVIEW.md).
 
 ## Repository layout
 
