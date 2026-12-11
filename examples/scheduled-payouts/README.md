@@ -1,0 +1,106 @@
+# Scheduled payouts: a template agent (devnet)
+
+A small TypeScript agent that pays a list of recipients on a schedule, inside a spending limit its owner sets. It is built on the [demo agent](../demo-agent/) and adds three things: a schedule, a limit and a ledger.
+
+Status: working logic with tests, devnet only, no outside review. It refuses a mainnet RPC URL.
+
+## What it does
+
+1. The owner writes a plan: recipients, amounts, times, repeat intervals and one spending limit.
+2. A timer or a cron job calls `tick`. For each payout that is due, the agent:
+   - checks the limit. A payout above the limit per payout is refused. A payout that does not fit into the current window waits for a later tick;
+   - asks the Noventia recipient check and runs the lookalike check on its own payment history;
+   - acts on the answer:
+
+| Answer | What happens |
+| --- | --- |
+| allow, with a complete read | A direct token transfer to the recipient. |
+| review, or allow with an incomplete read | The tokens go into the token vault. The owner can cancel while the window is open. |
+| block | Nothing is sent. The payout stops and the reasons are logged. |
+| the check cannot be read | Nothing is sent. The agent tries again on later ticks, 3 times by default, then stops. |
+
+3. When the cancel window of a vault payout has passed, the next `tick` sends the release and the recipient is paid.
+4. Every step is written to the ledger file and to the decision log.
+
+## The spending limit
+
+```json
+"limit": { "perPayout": "50", "perPeriod": "200", "periodSeconds": 86400 }
+```
+
+- `perPayout`: the largest single payout, in token units.
+- `perPeriod` over `periodSeconds`: the largest total inside any window of that length. The window slides: a payout counts from the moment it is sent until `periodSeconds` later.
+- Tokens in the vault count against the limit. A cancelled payout stops counting. A payout that was blocked or refused does not count.
+
+The limit is enforced by this code, off chain. It gives no on-chain guarantee: whoever holds the agent's key can sign any transfer. Keep in the agent wallet what it may spend and no more; the wallet balance is the limit the chain enforces.
+
+## The cancel window
+
+A "review" payout sits in the token vault for `cancelWindowSeconds` (30 to 86,400; 300 in the example config).
+
+- Inside the window: `cancel <payout key>` returns all tokens to the agent wallet. The payout is closed and is not sent again.
+- After the window: the sender can no longer cancel. The next `tick` releases the vault to the recipient. Anyone else can send that release too; the tokens go to the stored recipient either way.
+- If a release keeps failing, for example because the recipient's token account is frozen, the sender can reclaim the tokens 7 days after the release time with the demo agent's `reclaim` command.
+
+The vault rules themselves are described in the repository README and in the vault protocol description.
+
+## No double payment
+
+Each occurrence of a payout has a key, `<id>#<number>`, for example `contractor-anna#0`. Before the agent sends anything it writes a `started` event for that key. If the process stops between sending and recording the result, the occurrence stays in `started`. The agent then reports it as `unknown_outcome`, counts its amount against the limit and does not send it again. The owner looks at the wallet history and either leaves it or runs `retry <payout key>`.
+
+A failed send is treated the same way: it stops and waits for `retry`.
+
+A vault that the agent finds closed without a record of its own is marked `settled_elsewhere`: somebody else sent the release, or a cancel ran and the process stopped before recording it. The amount keeps counting against the limit and the payout is not sent again.
+
+## Plan format
+
+```json
+{
+  "limit": { "perPayout": "50", "perPeriod": "200", "periodSeconds": 86400 },
+  "maxCheckAttempts": 3,
+  "payouts": [
+    { "id": "contractor-anna", "recipient": "<address>", "amount": "25", "firstAt": 1800000000, "everySeconds": 604800, "times": 4 },
+    { "id": "one-off-refund", "recipient": "<address>", "amount": "3.5", "firstAt": 1800000000 }
+  ]
+}
+```
+
+`firstAt` is unix seconds and is compared with the cluster clock. `everySeconds` is 60 or more. Without `everySeconds` the payout happens once. With it and without `times` it repeats with no end. Occurrences missed while the agent was off are all due on the next tick, oldest first, and the limit paces them.
+
+Keys are built from the id and the occurrence number. Once an id has ledger entries, keep its `firstAt` and `everySeconds` as they are; to change the schedule, end the old id with `times` and add a new id.
+
+## Run it
+
+Requirements: Node.js 22.18 or newer; `npm ci` in `client/`, in `examples/demo-agent/` and here.
+
+```
+cp config.example.json payouts.config.json     # set the recipients and the plan
+export NOVENTIA_API_KEY=...                    # read from the environment only
+
+node src/cli.ts tick   --config payouts.config.json --dry-run --from <agent address>
+node src/cli.ts tick   --config payouts.config.json --signer-module ./signer.ts
+node src/cli.ts status --config payouts.config.json --from <agent address>
+node src/cli.ts cancel contractor-anna#0 --config payouts.config.json --signer-module ./signer.ts
+node src/cli.ts retry  contractor-anna#0 --config payouts.config.json --from <agent address>
+```
+
+The signer module is your own code and exports `getSigner()`, as in [the demo agent's template](../demo-agent/signer.example.ts). This example creates, reads and stores no key.
+
+`tick --dry-run` runs the checks and prints what would happen. It sends nothing and writes nothing to the ledger.
+
+## Tests
+
+```
+npm test
+```
+
+13 tests run the real token vault program in LiteSVM with mocked recipient check answers: direct payouts and repeats, the vault path with cancel and with release, a vault closed by somebody else, both limits, block, a check that cannot be read, a failed send, an unrecorded send, a restart on the same ledger file, dry run, plan rules and the CLI refusals.
+
+Not run: the CLI against devnet with a live recipient check. The tests make no network call.
+
+## Limits of this template
+
+- Classic SPL Token only, one mint per agent.
+- One process at a time per ledger file. Two agents on the same file can pay twice.
+- The limit, the schedule and the ledger live off chain, in this process and its files.
+- A verdict is advice. The agent turns "block" into "do not pay"; a product that shows the verdict to a person can choose differently in the policy.

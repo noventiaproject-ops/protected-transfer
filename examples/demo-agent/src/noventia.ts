@@ -98,6 +98,8 @@ export interface HttpClientOptions {
   timeoutMs?: number;
   /** Injected in tests; defaults to global fetch. */
   fetchImpl?: typeof fetch;
+  /** Extra request headers, e.g. a traffic label your own tooling agreed on. `authorization` and `content-type` cannot be replaced. */
+  headers?: Record<string, string>;
 }
 
 /** HTTP client for the documented POST /v1/public/recipient. */
@@ -106,6 +108,7 @@ export class HttpNoventiaClient implements NoventiaCheckClient {
   readonly #key: string;
   readonly #timeoutMs: number;
   readonly #fetch: typeof fetch;
+  readonly #headers: Record<string, string>;
 
   constructor(o: HttpClientOptions) {
     if (!o.apiKey) throw new Error("NOVENTIA_API_KEY is not set");
@@ -113,6 +116,7 @@ export class HttpNoventiaClient implements NoventiaCheckClient {
     this.baseUrl = (o.baseUrl ?? DOCUMENTED_BASE).replace(/\/+$/, "");
     this.#timeoutMs = o.timeoutMs ?? 10_000;
     this.#fetch = o.fetchImpl ?? fetch;
+    this.#headers = { ...(o.headers ?? {}) };
   }
 
   /** Never prints the key, even through util.inspect / console.log of the object. */
@@ -134,7 +138,7 @@ export class HttpNoventiaClient implements NoventiaCheckClient {
     try {
       res = await this.#fetch(`${this.baseUrl}/recipient`, {
         method: "POST",
-        headers: { authorization: `Bearer ${this.#key}`, "content-type": "application/json" },
+        headers: { ...this.#headers, authorization: `Bearer ${this.#key}`, "content-type": "application/json" },
         body: JSON.stringify(req),
         signal: ctl.signal,
       });

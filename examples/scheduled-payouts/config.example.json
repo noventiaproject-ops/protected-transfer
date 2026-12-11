@@ -1,0 +1,18 @@
+{
+  "rpcUrl": "https://api.devnet.solana.com",
+  "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+  "programId": "8F9a5e1k4VsgUtiT43ZbdrvrRL3Rb8ptumqmqE2aomVo",
+  "cancelWindowSeconds": 300,
+  "noventia": { "timeoutMs": 10000 },
+  "logFile": "decisions.jsonl",
+  "vaultsFile": "vaults.jsonl",
+  "ledgerFile": "ledger.jsonl",
+  "plan": {
+    "limit": { "perPayout": "50", "perPeriod": "200", "periodSeconds": 86400 },
+    "maxCheckAttempts": 3,
+    "payouts": [
+      { "id": "contractor-anna", "recipient": "REPLACE_WITH_A_DEVNET_RECIPIENT_ADDRESS", "amount": "25", "firstAt": 1800000000, "everySeconds": 604800, "times": 4 },
+      { "id": "one-off-refund", "recipient": "REPLACE_WITH_A_DEVNET_RECIPIENT_ADDRESS", "amount": "3.5", "firstAt": 1800000000 }
+    ]
+  }
+}
