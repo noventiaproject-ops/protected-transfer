@@ -6,6 +6,8 @@
  *   node src/cli.ts status --config payouts.config.json --from <agent address>             (read-only)
  *   node src/cli.ts cancel <payout key> --config payouts.config.json --signer-module ./signer.ts
  *   node src/cli.ts retry  <payout key> --config payouts.config.json --from <agent address>
+ *   node src/cli.ts pause | resume | log --config payouts.config.json --from <agent address>
+ *   node src/cli.ts revoke --config payouts.config.json --signer-module ./signer.ts
  *
  * Env: NOVENTIA_API_KEY (required for `tick`), NOVENTIA_API_BASE (optional, default the documented base).
  * The signer module is your code: it exports `getSigner(): Promise<TransactionSigner>` (@solana/kit), as in
@@ -52,7 +54,7 @@ export interface PayoutsConfig {
 
 export class UsageError extends Error {}
 
-const COMMANDS = ["tick", "status", "cancel", "retry"];
+const COMMANDS = ["tick", "status", "cancel", "retry", "pause", "resume", "revoke", "log"];
 
 /** Everything that can be refused without touching the network. Exported for tests. */
 export function preflight(argv: string[], env: NodeJS.ProcessEnv) {
@@ -62,9 +64,9 @@ export function preflight(argv: string[], env: NodeJS.ProcessEnv) {
     options: { config: { type: "string" }, "signer-module": { type: "string" }, "dry-run": { type: "boolean", default: false }, from: { type: "string" } },
   });
   const [cmd, key] = positionals;
-  if (!cmd || !COMMANDS.includes(cmd)) throw new UsageError("usage: tick | status | cancel <payout key> | retry <payout key>  (see README)");
+  if (!cmd || !COMMANDS.includes(cmd)) throw new UsageError("usage: tick | status | cancel <payout key> | retry <payout key> | pause | resume | revoke | log  (see README)");
   const dryRun = values["dry-run"] === true;
-  const sends = cmd === "cancel" || (cmd === "tick" && !dryRun);
+  const sends = cmd === "cancel" || cmd === "revoke" || (cmd === "tick" && !dryRun);
   if ((cmd === "cancel" || cmd === "retry") && !key) throw new UsageError(`${cmd} needs a payout key, e.g. contractor-anna#0`);
   if (sends && !values["signer-module"])
     throw new UsageError("refusing to run: no signer. Pass --signer-module <your module exporting getSigner()>, or use `tick --dry-run --from <address>`");
@@ -121,6 +123,14 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<numb
     }
     if (p.cmd === "status") log.text(JSON.stringify(await sched.status(), null, 2));
     else if (p.cmd === "cancel") log.text(`cancelled ${p.key}: tx ${await sched.cancel(p.key!)}`);
+    else if (p.cmd === "pause") {
+      await sched.pause();
+      log.text("the agent is paused: ticks do nothing until `resume`");
+    } else if (p.cmd === "resume") {
+      await sched.resume();
+      log.text("the agent works again from the next tick");
+    } else if (p.cmd === "revoke") log.text(JSON.stringify(await sched.revoke(), null, 2));
+    else if (p.cmd === "log") log.text(JSON.stringify(await sched.actions(), null, 2));
     else {
       await sched.retry(p.key!);
       log.text(`${p.key} will be tried again on the next tick`);

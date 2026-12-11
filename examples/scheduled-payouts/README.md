@@ -58,6 +58,7 @@ A vault that the agent finds closed without a record of its own is marked `settl
 {
   "limit": { "perPayout": "50", "perPeriod": "200", "periodSeconds": 86400 },
   "maxCheckAttempts": 3,
+  "returnTo": "<your own wallet, optional: where revoke sends the agent balance>",
   "payouts": [
     { "id": "contractor-anna", "recipient": "<address>", "amount": "25", "firstAt": 1800000000, "everySeconds": 604800, "times": 4 },
     { "id": "one-off-refund", "recipient": "<address>", "amount": "3.5", "firstAt": 1800000000 }
@@ -82,11 +83,38 @@ node src/cli.ts tick   --config payouts.config.json --signer-module ./signer.ts
 node src/cli.ts status --config payouts.config.json --from <agent address>
 node src/cli.ts cancel contractor-anna#0 --config payouts.config.json --signer-module ./signer.ts
 node src/cli.ts retry  contractor-anna#0 --config payouts.config.json --from <agent address>
+node src/cli.ts pause  --config payouts.config.json --from <agent address>
+node src/cli.ts resume --config payouts.config.json --from <agent address>
+node src/cli.ts log    --config payouts.config.json --from <agent address>
+node src/cli.ts revoke --config payouts.config.json --signer-module ./signer.ts
 ```
 
 The signer module is your own code and exports `getSigner()`, as in [the demo agent's template](../demo-agent/signer.example.ts). This example creates, reads and stores no key.
 
 `tick --dry-run` runs the checks and prints what would happen. It sends nothing and writes nothing to the ledger.
+
+## Owner controls: pause, revoke, action log
+
+`pause` stops the agent: every tick does nothing until `resume`, so no payout goes out and no vault payout is released by the agent. A cancel still works while the agent is paused. After `resume` the payouts that came due in the meantime go out on the next tick, inside the limit.
+
+`revoke` takes the agent's access away and cannot be undone in the same ledger. In order:
+
+1. the ledger is marked revoked, so every later tick does nothing;
+2. each vault payout whose cancel window is open is cancelled and its tokens return to the agent wallet;
+3. with `"returnTo": "<your own wallet>"` in the plan, the whole token balance of the agent wallet is sent to that wallet.
+
+The result lists what was cancelled, what was swept, and `leftInVault`: vault payouts whose window had passed. Those tokens are on their way to the recipient, and anyone can send the release.
+
+Pause and revoke are rules of this process and its ledger file. They are not enforced on chain: a copy of the agent's key that runs elsewhere does not read this ledger. A revoke is complete when the agent wallet is empty (the sweep above) and you delete the agent's key or stop using it.
+
+`log` prints the action log, oldest action first: every step of the agent and every action of the owner.
+
+```json
+{ "at": "1800000350", "actor": "owner", "action": "revoke", "key": null, "recipient": null, "amount": null, "signature": null, "note": null }
+{ "at": "1800000000", "actor": "agent", "action": "paid", "key": "contractor-anna#0", "recipient": "<address>", "amount": "25", "signature": "<signature>", "note": null }
+```
+
+`actor` is `agent` or `owner`. For the agent `action` is a ledger status (`started`, `paid`, `in_vault`, `released`, `settled_elsewhere`, `blocked`, `over_payout_limit`, `check_failed`, `failed`, `invalid`). For the owner it is `pause`, `resume`, `revoke`, `sweep`, `cancel` or `retry`. `at` is cluster time in unix seconds, `amount` is in token units.
 
 ## Devnet test runs: pricing the amount for the check
 
@@ -106,7 +134,7 @@ With it the amount is priced as USDC for the check and paid in a devnet test tok
 npm test
 ```
 
-14 tests run the real token vault program in LiteSVM with mocked recipient check answers: direct payouts and repeats, the vault path with cancel and with release, a vault closed by somebody else, both limits, block, a check that cannot be read, a failed send, an unrecorded send, a restart on the same ledger file, dry run, check pricing, plan rules and the CLI refusals.
+17 tests run the real token vault program in LiteSVM with mocked recipient check answers: direct payouts and repeats, the vault path with cancel and with release, a vault closed by somebody else, both limits, block, a check that cannot be read, a failed send, an unrecorded send, a restart on the same ledger file, dry run, check pricing, pause and resume, revoke with the sweep, the action log, plan rules and the CLI refusals.
 
 Not run yet: a devnet run with the live recipient check. The tests make no network call. The dry run of `scripts/devnet-run.ts` reads devnet and simulates its transactions.
 

@@ -27,7 +27,7 @@ import { DecisionLog } from "../../demo-agent/src/log.ts";
 import { makeLookalikeChecker } from "../../demo-agent/src/lookalike.ts";
 import { HttpNoventiaClient } from "../../demo-agent/src/noventia.ts";
 import { preflight, UsageError } from "../src/cli.ts";
-import { ScheduledPayouts, dueOccurrences, fileLedger, fold, memoryLedger, validatePlan, type Ledger, type Plan } from "../src/scheduler.ts";
+import { ScheduledPayouts, actionLog, agentState, dueOccurrences, fileLedger, fold, memoryLedger, validatePlan, type Ledger, type Plan } from "../src/scheduler.ts";
 
 globalThis.fetch = (async () => { throw new Error("real network access attempted in a test"); }) as typeof fetch;
 
@@ -376,6 +376,95 @@ test("check pricing: amount priced as USDC for the check, paid in a devnet test 
   assert.equal(tbal(svm, await ata(AGENT)), 1100n * UNIT - 5n * UNIT, "the cancel returned the 1,000 tokens");
 });
 
+test("pause: a paused agent sends nothing and releases nothing; a cancel still works; resume pays what came due", async () => {
+  const svm = await env();
+  const { sched, seen } = setup(svm, { limit: LIMIT, payouts: [
+    { id: "new-vendor", recipient: REVIEW_TO, amount: "3", firstAt: t0 },
+    { id: "held", recipient: REVIEW_TO, amount: "2", firstAt: t0 },
+    { id: "salary", recipient: ALLOW_TO, amount: "1", firstAt: t0 + 60 },
+  ] });
+  assert.deepEqual(outcomes(await sched.tick()), { "new-vendor#0": "in_vault", "held#0": "in_vault" });
+  await sched.pause("checking the vendor");
+  await sched.pause();
+  assert.equal((await sched.status()).state, "paused");
+  const checksBefore = seen.length;
+  warp(svm, 60n);
+  const r = await sched.tick();
+  assert.equal(r.state, "paused");
+  assert.deepEqual(r.items, []);
+  assert.equal(seen.length, checksBefore, "a paused tick asks for no check");
+  assert.equal(tbal(svm, await ata(ALLOW_TO)), null);
+  await sched.cancel("held#0");
+  warp(svm, BigInt(WINDOW));
+  assert.deepEqual((await sched.tick()).items, [], "the window has passed and the paused agent still releases nothing");
+  assert.equal(tbal(svm, await ata(REVIEW_TO)), null);
+  await sched.resume();
+  const r2 = await sched.tick();
+  assert.equal(r2.state, "active");
+  assert.deepEqual(outcomes(r2), { "new-vendor#0": "released", "salary#0": "paid" });
+  assert.equal(tbal(svm, await ata(REVIEW_TO)), 3n * UNIT);
+  assert.equal(tbal(svm, await ata(AGENT)), START - 4n * UNIT);
+  const log = await sched.actions();
+  assert.deepEqual(log.filter((l) => l.actor === "owner").map((l) => [l.action, l.key, l.note]), [["pause", null, "checking the vendor"], ["cancel", "held#0", null], ["resume", null, null]], "pausing twice is one action");
+});
+
+test("revoke: open vault payouts are cancelled, the balance goes to the owner, and the agent sends nothing from then on", async () => {
+  const svm = await env();
+  const OWNER = testAddr(0x66);
+  const { sched, ledger } = setup(svm, { limit: LIMIT, returnTo: OWNER, payouts: [
+    { id: "old-review", recipient: REVIEW_TO, amount: "2", firstAt: t0 },
+    { id: "new-review", recipient: REVIEW_TO, amount: "4", firstAt: t0 + 200 },
+    { id: "salary", recipient: ALLOW_TO, amount: "1", firstAt: t0, everySeconds: 600 },
+  ] });
+  assert.deepEqual(outcomes(await sched.tick()), { "old-review#0": "in_vault", "salary#0": "paid" });
+  warp(svm, 200n);
+  assert.deepEqual(outcomes(await sched.tick()), { "new-review#0": "in_vault" });
+  warp(svm, 150n); // old-review is past its cancel window, new-review is inside its own
+  const r = await sched.revoke("agent key rotated");
+  assert.deepEqual(r.cancelled, ["new-review#0"]);
+  assert.deepEqual(r.leftInVault, ["old-review#0"], "past its window a vault payout cannot be cancelled; it is reported");
+  assert.equal(r.swept?.amount, "97", "100 at the start, 1 paid, 2 left in the vault");
+  assert.equal(tbal(svm, await ata(AGENT)), 0n);
+  assert.equal(tbal(svm, await ata(OWNER)), 97n * UNIT);
+  assert.equal(agentState(ledger.list()), "revoked");
+  warp(svm, 600n);
+  const t = await sched.tick();
+  assert.equal(t.state, "revoked");
+  assert.deepEqual(t.items, [], "salary#1 is due and is not paid; old-review is not released by the agent");
+  assert.equal(tbal(svm, await ata(ALLOW_TO)), 1n * UNIT);
+  assert.equal(tbal(svm, await ata(REVIEW_TO)), null);
+  await assert.rejects(sched.resume(), /revoke is final/);
+  await assert.rejects(sched.pause(), /revoke is final/);
+  const again = await sched.revoke();
+  assert.deepEqual([again.cancelled, again.leftInVault, again.swept], [[], ["old-review#0"], null], "a second revoke changes nothing");
+  const owner = actionLog(ledger.list(), DECIMALS).filter((l) => l.actor === "owner");
+  assert.deepEqual(owner.map((l) => [l.action, l.key, l.amount, l.recipient, l.note]), [
+    ["revoke", null, null, null, "agent key rotated"],
+    ["cancel", "new-review#0", "4", REVIEW_TO, null],
+    ["sweep", null, "97", OWNER, null],
+  ]);
+  assert.equal((await sched.status()).payouts.length, 3, "control events are not payouts");
+});
+
+test("action log: every step of the agent and of the owner, oldest first, with amounts and signatures", async () => {
+  const svm = await env();
+  const { sched } = setup(svm, { limit: LIMIT, payouts: [{ id: "salary", recipient: ALLOW_TO, amount: "2.5", firstAt: t0 - 10 }, { id: "bad", recipient: BLOCK_TO, amount: "1", firstAt: t0 }] });
+  await sched.tick();
+  await sched.retry("bad#0");
+  const log = await sched.actions();
+  assert.deepEqual(log.map((l) => [l.actor, l.action, l.key]), [
+    ["agent", "started", "salary#0"], ["agent", "paid", "salary#0"],
+    ["agent", "started", "bad#0"], ["agent", "blocked", "bad#0"],
+    ["owner", "retry", "bad#0"],
+  ]);
+  const paid = log[1];
+  assert.equal(paid.amount, "2.5");
+  assert.equal(paid.recipient, ALLOW_TO);
+  assert.match(paid.signature ?? "", /^litesvm-test-tx-/);
+  assert.ok(log.every((l, i) => i === 0 || BigInt(l.at) >= BigInt(log[i - 1].at)));
+  assert.ok(!JSON.stringify(log).includes(KEY));
+});
+
 test("plan rules: limits, ids, intervals; due occurrences are listed oldest first", () => {
   const ok: Plan = { limit: LIMIT, payouts: [{ id: "a", recipient: ALLOW_TO, amount: "1", firstAt: 100, everySeconds: 60 }, { id: "b", recipient: ALLOW_TO, amount: "1", firstAt: 130 }] };
   assert.deepEqual(validatePlan(ok, 6), { perPayout: 10_000_000n, perPeriod: 20_000_000n });
@@ -406,4 +495,7 @@ test("CLI refuses to send without a signer module, without the API key, and with
   const p = preflight(["tick", "--config", cfg(), "--dry-run", "--from", AGENT], { NOVENTIA_API_KEY: KEY });
   assert.equal(p.sends, false);
   assert.equal(preflight(["status", "--config", cfg(), "--from", AGENT], {}).cmd, "status");
+  assert.throws(() => preflight(["revoke", "--config", cfg(), "--from", AGENT], {}), /no signer/);
+  assert.equal(preflight(["revoke", "--config", cfg(), "--signer-module", "./signer.ts"], {}).sends, true);
+  for (const c of ["pause", "resume", "log"]) assert.equal(preflight([c, "--config", cfg(), "--from", AGENT], {}).sends, false);
 });

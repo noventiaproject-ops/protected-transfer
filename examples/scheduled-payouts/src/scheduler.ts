@@ -16,10 +16,10 @@
  * agent's key can sign anything. Fund the agent wallet with what it may spend and no more.
  */
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
-import type { Address } from "@solana/kit";
-import { fetchTokenVault } from "../../../client/src/token/index.ts";
+import { isAddress, type Address } from "@solana/kit";
+import { fetchTokenVault, getCreateAssociatedTokenAccountIdempotentInstruction } from "../../../client/src/token/index.ts";
 import type { DemoAgent } from "../../demo-agent/src/agent.ts";
-import { formatUiAmount, parseUiAmount } from "../../demo-agent/src/spl.ts";
+import { formatUiAmount, getTransferCheckedInstruction, parseUiAmount } from "../../demo-agent/src/spl.ts";
 
 export interface SpendingLimit {
   /** Largest single payout, in token units as a decimal string, e.g. "50". */
@@ -49,6 +49,11 @@ export interface Plan {
   payouts: ScheduledPayout[];
   /** How many times an occurrence is tried when the recipient check cannot be read. Default 3. */
   maxCheckAttempts?: number;
+  /**
+   * The owner's own wallet address. When the owner revokes the agent, the tokens left in the agent wallet are
+   * sent to this wallet's associated token account. Without it a revoke stops the agent and moves no balance.
+   */
+  returnTo?: string;
 }
 
 export type Status =
@@ -63,7 +68,16 @@ export type Status =
   | "check_failed" // the recipient check could not be read; nothing sent
   | "failed" // sending failed; nothing recorded on chain as far as the agent saw
   | "invalid" // bad address or amount in the plan
-  | "retry"; // the owner asked to try again
+  | "retry" // the owner asked to try again
+  // owner controls, recorded under the key "@control"
+  | "paused" // the owner paused the agent: it sends nothing until resumed
+  | "resumed"
+  | "revoked" // the owner revoked the agent: it sends nothing from now on, and this cannot be undone in this ledger
+  | "swept"; // on revoke, the tokens left in the agent wallet were sent to the owner's wallet
+
+/** Ledger key of the owner's control events. No payout id can have this form. */
+export const CONTROL_KEY = "@control";
+export type AgentState = "active" | "paused" | "revoked";
 
 export interface LedgerEvent {
   /** `<payout id>#<occurrence number>`, e.g. "rent#0". */
@@ -77,6 +91,8 @@ export interface LedgerEvent {
   vaultState?: string;
   releaseAt?: string;
   note?: string;
+  /** Who caused the event. Left out for the agent's own steps. */
+  by?: "owner";
 }
 
 export interface Ledger {
@@ -117,6 +133,7 @@ const DONE = new Set<Status>(["paid", "released", "settled_elsewhere", "cancelle
 export function fold(events: LedgerEvent[]): Map<string, Entry> {
   const m = new Map<string, Entry>();
   for (const e of events) {
+    if (e.key === CONTROL_KEY) continue;
     const prev = m.get(e.key);
     const cur: Entry = {
       key: e.key,
@@ -144,6 +161,55 @@ export function fold(events: LedgerEvent[]): Map<string, Entry> {
   return m;
 }
 
+/** Whether the owner has paused or revoked the agent. A revoke is final. */
+export function agentState(events: LedgerEvent[]): AgentState {
+  let st: AgentState = "active";
+  for (const e of events) {
+    if (e.key !== CONTROL_KEY || st === "revoked") continue;
+    if (e.status === "revoked") st = "revoked";
+    else if (e.status === "paused") st = "paused";
+    else if (e.status === "resumed") st = "active";
+  }
+  return st;
+}
+
+/** One line of the action log. */
+export interface ActionLogLine {
+  /** Cluster time of the action, unix seconds. */
+  at: string;
+  actor: "owner" | "agent";
+  /** What happened: a payout status, or pause / resume / revoke / sweep / cancel / retry for the owner. */
+  action: string;
+  /** The payout key, or null for an action on the agent itself. */
+  key: string | null;
+  recipient: string | null;
+  /** Token units as a decimal string; null when no amount is involved. */
+  amount: string | null;
+  signature: string | null;
+  note: string | null;
+}
+
+const OWNER_WORDS: Partial<Record<Status, string>> = { paused: "pause", resumed: "resume", revoked: "revoke", swept: "sweep", cancelled: "cancel", retry: "retry" };
+
+/** The ledger as an action log, oldest action first: every step of the agent and every action of the owner. */
+export function actionLog(events: LedgerEvent[], decimals: number): ActionLogLine[] {
+  return events.map((e) => {
+    const control = e.key === CONTROL_KEY;
+    const owner = control || e.by === "owner";
+    const raw = BigInt(e.amountRaw);
+    return {
+      at: e.at,
+      actor: owner ? "owner" : "agent",
+      action: owner ? OWNER_WORDS[e.status] ?? e.status : e.status,
+      key: control ? null : e.key,
+      recipient: e.recipient === "" ? null : e.recipient,
+      amount: control && raw === 0n ? null : formatUiAmount(raw, decimals),
+      signature: e.signature ?? null,
+      note: e.note ?? null,
+    };
+  });
+}
+
 const ID = /^[A-Za-z0-9._-]{1,64}$/;
 /** An occurrence list longer than this per payout is a plan mistake (a tiny interval or a start far in the past). */
 const MAX_DUE_PER_PAYOUT = 1000;
@@ -162,6 +228,7 @@ export function validatePlan(plan: Plan, decimals: number): { perPayout: bigint;
     if (p.everySeconds !== undefined && (!Number.isInteger(p.everySeconds) || p.everySeconds < 60)) throw new RangeError(`payout "${p.id}": everySeconds must be a whole number, 60 or more`);
     if (p.times !== undefined && (!Number.isInteger(p.times) || p.times < 1)) throw new RangeError(`payout "${p.id}": times must be a whole number, 1 or more`);
   }
+  if (plan.returnTo !== undefined && !isAddress(plan.returnTo)) throw new RangeError("returnTo is not a valid address");
   if (plan.maxCheckAttempts !== undefined && (!Number.isInteger(plan.maxCheckAttempts) || plan.maxCheckAttempts < 1)) throw new RangeError("maxCheckAttempts must be a whole number, 1 or more");
   return { perPayout, perPeriod };
 }
@@ -187,13 +254,15 @@ export interface TickItem {
   recipient: string;
   amount: string;
   /** The ledger status after this tick, or what held the payout back without a ledger event. */
-  outcome: Status | "waiting_for_limit" | "unknown_outcome" | "planned" | "check_attempts_used";
+  outcome: Exclude<Status, "paused" | "resumed" | "revoked" | "swept"> | "waiting_for_limit" | "unknown_outcome" | "planned" | "check_attempts_used";
   signature?: string;
   vaultState?: string;
   note?: string;
 }
 
 export interface TickResult {
+  /** "paused" or "revoked": the owner stopped the agent and this tick did nothing. */
+  state: AgentState;
   now: string;
   items: TickItem[];
   /** Amount counted against the limit in the current window after this tick, in token units. */
@@ -245,6 +314,12 @@ export class ScheduledPayouts {
     const now = await chain.nowUnix();
     const items: TickItem[] = [];
     const ui = (raw: bigint) => formatUiAmount(raw, d);
+    // the owner's stop comes before everything: a paused or revoked agent sends nothing, a release included
+    const state = agentState(this.ledger.list());
+    if (state !== "active") {
+      log.text(`[scheduled] the agent is ${state} by its owner; nothing was done`);
+      return { state, now: now.toString(), items, spentInWindow: ui(this.#spent(fold(this.ledger.list()), now)), limitPerPeriod: this.plan.limit.perPeriod };
+    }
 
     // 1. Vault payouts whose window has closed: release them. A vault that is gone was closed outside this ledger:
     //    released by someone else, or cancelled by this agent in a run that stopped before recording it. The amount
@@ -338,7 +413,74 @@ export class ScheduledPayouts {
         items.push({ key: occ.key, recipient, amount, outcome: "blocked", note: res.policy.why.join("; ") });
       }
     }
-    return { now: now.toString(), items, spentInWindow: ui(this.#spent(fold(this.ledger.list()), now)), limitPerPeriod: this.plan.limit.perPeriod };
+    return { state, now: now.toString(), items, spentInWindow: ui(this.#spent(fold(this.ledger.list()), now)), limitPerPeriod: this.plan.limit.perPeriod };
+  }
+
+  #control(status: "paused" | "resumed" | "revoked" | "swept", now: bigint, more: Partial<LedgerEvent> = {}): void {
+    this.#record({ key: CONTROL_KEY, status, at: now.toString(), recipient: "", amountRaw: "0", by: "owner", ...more });
+  }
+
+  /** The owner pauses the agent. Until `resume()` every tick does nothing: no payout, no release. A cancel still works. */
+  async pause(note?: string): Promise<void> {
+    await this.#init();
+    const st = agentState(this.ledger.list());
+    if (st === "revoked") throw new Error("the agent is revoked; a revoke is final");
+    if (st === "paused") return;
+    this.#control("paused", await this.agent.o.chain.nowUnix(), note ? { note } : {});
+  }
+
+  /** The owner lets a paused agent work again. Payouts that came due in the meantime go out on the next tick, inside the limit. */
+  async resume(): Promise<void> {
+    await this.#init();
+    const st = agentState(this.ledger.list());
+    if (st === "revoked") throw new Error("the agent is revoked; a revoke is final");
+    if (st === "active") return;
+    this.#control("resumed", await this.agent.o.chain.nowUnix());
+  }
+
+  /**
+   * The owner takes the agent's access away, for good in this ledger:
+   *   1. the agent is marked revoked before anything else, so every later tick does nothing;
+   *   2. every payout that sits in the vault with its cancel window open is cancelled and its tokens return;
+   *   3. with `plan.returnTo`, the tokens left in the agent wallet are sent to the owner's wallet.
+   * A vault payout whose window has passed is listed in `leftInVault`: anyone can release it to its recipient.
+   * The agent's key still exists after this. The revoke is complete when that key is deleted or the wallet is empty.
+   */
+  async revoke(note?: string): Promise<{ cancelled: string[]; leftInVault: string[]; swept: { amount: string; signature: string } | null }> {
+    await this.#init();
+    const { chain, mint, payer } = this.agent.o;
+    const now = await chain.nowUnix();
+    if (agentState(this.ledger.list()) !== "revoked") this.#control("revoked", now, note ? { note } : {});
+    const cancelled: string[] = [];
+    const leftInVault: string[] = [];
+    for (const e of fold(this.ledger.list()).values()) {
+      if (e.status !== "in_vault" || !e.vaultState) continue;
+      try {
+        await this.cancel(e.key);
+        cancelled.push(e.key);
+      } catch {
+        leftInVault.push(e.key);
+      }
+    }
+    let swept: { amount: string; signature: string } | null = null;
+    if (this.plan.returnTo && !this.agent.o.dryRun) {
+      const { value } = await chain.rpc.getAccountInfo(this.agent.senderTokenAccount, { encoding: "base64" }).send();
+      const data = value ? Buffer.from(value.data[0], "base64") : null;
+      const balance = data && data.length >= 72 ? data.readBigUInt64LE(64) : 0n;
+      if (balance > 0n) {
+        const ata = await getCreateAssociatedTokenAccountIdempotentInstruction({ payer, owner: this.plan.returnTo as Address, mint });
+        const sig = await chain.send(payer, [ata, getTransferCheckedInstruction({ source: this.agent.senderTokenAccount, mint, destination: ata.tokenAccount, authority: payer, amount: balance, decimals: this.agent.decimals })]);
+        this.#control("swept", now, { recipient: this.plan.returnTo, amountRaw: balance.toString(), signature: sig });
+        swept = { amount: formatUiAmount(balance, this.agent.decimals), signature: sig };
+      }
+    }
+    return { cancelled, leftInVault, swept };
+  }
+
+  /** Every step of the agent and every action of the owner, oldest first. It changes nothing. */
+  async actions(): Promise<ActionLogLine[]> {
+    await this.#init();
+    return actionLog(this.ledger.list(), this.agent.decimals);
   }
 
   /** The owner cancels a payout that sits in the vault. Works while the cancel window is open. */
@@ -349,7 +491,7 @@ export class ScheduledPayouts {
     if (e.status !== "in_vault" || !e.vaultState) throw new Error(`payout "${key}" is ${e.status}; a cancel needs a payout that is in the vault`);
     const sig = await this.agent.cancel(e.vaultState as Address);
     const now = await this.agent.o.chain.nowUnix();
-    this.#record({ key, status: "cancelled", at: now.toString(), recipient: e.recipient, amountRaw: e.amountRaw.toString(), vaultState: e.vaultState, signature: sig });
+    this.#record({ key, status: "cancelled", at: now.toString(), recipient: e.recipient, amountRaw: e.amountRaw.toString(), vaultState: e.vaultState, signature: sig, by: "owner" });
     return sig;
   }
 
@@ -363,8 +505,9 @@ export class ScheduledPayouts {
     const e = fold(this.ledger.list()).get(key);
     if (!e) throw new Error(`no payout "${key}" in the ledger`);
     if (!["started", "failed", "check_failed", "blocked"].includes(e.status)) throw new Error(`payout "${key}" is ${e.status}; nothing to retry`);
+    if (agentState(this.ledger.list()) === "revoked") throw new Error("the agent is revoked; a revoke is final");
     const now = await this.agent.o.chain.nowUnix();
-    this.#record({ key, status: "retry", at: now.toString(), recipient: e.recipient, amountRaw: e.amountRaw.toString() });
+    this.#record({ key, status: "retry", at: now.toString(), recipient: e.recipient, amountRaw: e.amountRaw.toString(), by: "owner" });
   }
 
   /** The ledger as a table, plus the limit use right now. Read-only. */
@@ -374,6 +517,7 @@ export class ScheduledPayouts {
     const entries = fold(this.ledger.list());
     const d = this.agent.decimals;
     return {
+      state: agentState(this.ledger.list()),
       now: now.toString(),
       spentInWindow: formatUiAmount(this.#spent(entries, now), d),
       limit: { ...this.plan.limit },
