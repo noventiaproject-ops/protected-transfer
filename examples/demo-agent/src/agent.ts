@@ -70,7 +70,24 @@ export interface AgentOptions {
   dryRun?: boolean;
   /** Nonce source for new vaults (default: random u32). Not a key; any unused u32 works. */
   nextNonce?: () => number;
+  /**
+   * Devnet test runs: the recipient check is asked about this mint and the same amount in token units, while the
+   * payment itself uses `mint`. Use it when the paid token is a devnet test token the check cannot value, e.g.
+   * with the mainnet USDC mint: "amount priced as USDC for the check, paid in a devnet test token".
+   * Every decision log line of such a payment carries `checkPricing` with that note.
+   */
+  checkPricing?: CheckPricing;
 }
+
+export interface CheckPricing {
+  /** The mint named in the check request. */
+  mint: Address;
+  /** Decimals of that mint; the amount in token units is converted with it. */
+  decimals: number;
+}
+
+/** The label every log line and report of such a run carries. */
+export const CHECK_PRICING_NOTE = "amount priced as USDC for the check, paid in a devnet test token";
 
 export interface PaymentResult {
   recipient: string;
@@ -97,7 +114,7 @@ export function resolveReviewTimerSeconds(o: Pick<AgentOptions, "reviewTimerSeco
 const short = (a: string) => (a.length > 12 ? `${a.slice(0, 4)}…${a.slice(-4)}` : a);
 
 export class DemoAgent {
-  readonly o: Required<Omit<AgentOptions, "nextNonce" | "reviewTimerMinutes" | "reviewTimerSeconds">> & { nextNonce: () => number; reviewTimerSeconds: number };
+  readonly o: Required<Omit<AgentOptions, "nextNonce" | "reviewTimerMinutes" | "reviewTimerSeconds" | "checkPricing">> & { nextNonce: () => number; reviewTimerSeconds: number; checkPricing?: CheckPricing };
   decimals = -1;
   senderTokenAccount!: Address;
 
@@ -137,10 +154,19 @@ export class DemoAgent {
     if (this.decimals < 0) await this.init();
     const { mint } = this.o;
     let raw: bigint;
+    // what the recipient check is asked about: the paid mint, or the pricing mint of a devnet test run
+    const priced = this.o.checkPricing;
+    let checkMint: Address = mint;
+    let checkAmount: bigint;
     try {
       if (!isAddress(recipient)) throw new Error("recipient is not a valid address");
       if (recipient === this.sender) throw new Error("recipient is the agent itself");
       raw = parseUiAmount(amount, this.decimals);
+      checkAmount = raw;
+      if (priced) {
+        checkMint = priced.mint;
+        checkAmount = parseUiAmount(amount, priced.decimals);
+      }
     } catch (e) {
       const res: PaymentResult = {
         recipient, amount, status: "invalid", error: msg(e),
@@ -154,7 +180,7 @@ export class DemoAgent {
     // 1. Noventia (documented POST /v1/public/recipient). A thrown error counts as a network failure.
     let nov: CheckOutcome;
     try {
-      nov = await this.o.noventia.checkRecipient({ from: this.sender, to: recipient, mint, amount: raw.toString() });
+      nov = await this.o.noventia.checkRecipient({ from: this.sender, to: recipient, mint: checkMint, amount: checkAmount.toString() });
     } catch (e) {
       nov = { ok: false, failure: "network", message: msg(e) };
     }
@@ -203,6 +229,7 @@ export class DemoAgent {
       amountUi: amount,
       amountRaw: raw.toString(),
       decimals: this.decimals,
+      ...(priced ? { checkPricing: { note: CHECK_PRICING_NOTE, mint: checkMint, decimals: priced.decimals, amountRaw: checkAmount.toString() } } : {}),
       noventia: nov.ok
         ? { ok: true, decision: nov.decision, complete: nov.complete, reasons: nov.reasons, answer: nov.raw }
         : { ok: false, failure: nov.failure, status: nov.status, code: nov.code, message: nov.message },
@@ -220,7 +247,7 @@ export class DemoAgent {
     const what = res.vault
       ? `vault ${res.vault.state}, release from ${new Date(Number(res.vault.releaseAt) * 1000).toISOString()}`
       : res.signature ? `tx ${res.signature}` : res.error ? `error: ${res.error}` : "nothing sent";
-    this.o.log.text(`[${policy.final} -> ${policy.action}/${res.status}] ${formatUiAmount(raw, this.decimals)} to ${short(recipient)} | noventia ${nv} | lookalike ${risk} | ${what}`);
+    this.o.log.text(`[${policy.final} -> ${policy.action}/${res.status}] ${formatUiAmount(raw, this.decimals)} to ${short(recipient)} | noventia ${nv} | lookalike ${risk} | ${what}${priced ? ` | ${CHECK_PRICING_NOTE}` : ""}`);
     return res;
   }
 

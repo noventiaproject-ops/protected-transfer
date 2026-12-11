@@ -21,7 +21,7 @@ import { Clock, FailedTransactionMetadata, LiteSVM } from "litesvm";
 import { replayReader } from "../../../client/src/lookalike/fixtures.ts";
 import { SYSTEM_PROGRAM_ADDRESS } from "../../../client/src/sol/index.ts";
 import { TOKEN_PROGRAM_ADDRESS, findAssociatedTokenAddress, getTokenReleaseInstruction, decodeTokenVault } from "../../../client/src/token/index.ts";
-import { DemoAgent, memoryVaultStore } from "../../demo-agent/src/agent.ts";
+import { CHECK_PRICING_NOTE, DemoAgent, memoryVaultStore, type CheckPricing } from "../../demo-agent/src/agent.ts";
 import type { Chain } from "../../demo-agent/src/chain.ts";
 import { DecisionLog } from "../../demo-agent/src/log.ts";
 import { makeLookalikeChecker } from "../../demo-agent/src/lookalike.ts";
@@ -50,6 +50,7 @@ const SOL = 1_000_000_000n;
 const T0 = 1_800_000_000n;
 const WINDOW = 300; // cancel window of a vault payout, seconds
 const KEY = "nv_test_key_DO_NOT_LOG_scheduled";
+const PRICE_DECIMALS = 9; // differs from the paid mint on purpose: the amount for the check is converted
 
 const enc = getAddressEncoder();
 function setAcc(svm: LiteSVM, address: Address, owner: Address, data: Uint8Array) {
@@ -133,12 +134,17 @@ const VERDICTS: Record<string, unknown> = {
   review: { verdict: { decision: "review", complete: true, reasons: [reason("first_transfer", "review")] } },
   block: { verdict: { decision: "block", complete: true, reasons: [reason("not_a_wallet", "block")] } },
 };
-interface Seen { to: string; amount: string; traffic: string | null }
-function mockFetch(routes: Record<string, "allow" | "review" | "block" | "503">, seen: Seen[]): typeof fetch {
+interface Seen { to: string; mint: string; amount: string; traffic: string | null }
+type Route = "allow" | "review" | "block" | "503" | "by_usd";
+/** Stand-in for the mainnet USDC mint in the pricing test: any address that is not the paid test mint. */
+const PRICE_MINT = testAddr(0x77);
+function mockFetch(routes: Record<string, Route>, seen: Seen[]): typeof fetch {
   return (async (_input: string | URL | Request, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body)) as Record<string, string>;
-    seen.push({ to: body.to, amount: body.amount, traffic: new Headers(init?.headers).get("x-test-traffic") });
-    const route = routes[body.to] ?? "allow";
+    seen.push({ to: body.to, mint: body.mint, amount: body.amount, traffic: new Headers(init?.headers).get("x-test-traffic") });
+    let route = routes[body.to] ?? "allow";
+    // "by_usd" answers the way a check that values the amount would: a mint it cannot value or 1,000 units and more -> review
+    if (route === "by_usd") route = body.mint !== PRICE_MINT || BigInt(body.amount) >= 1000n * 10n ** BigInt(body.mint === PRICE_MINT ? PRICE_DECIMALS : 6) ? "review" : "allow";
     if (route === "503") return new Response(JSON.stringify({ error: { code: "source_unavailable", message: "test: upstream failed" } }), { status: 503, headers: { "content-type": "application/json" } });
     return new Response(JSON.stringify(VERDICTS[route]), { status: 200, headers: { "content-type": "application/json" } });
   }) as typeof fetch;
@@ -146,7 +152,7 @@ function mockFetch(routes: Record<string, "allow" | "review" | "block" | "503">,
 const ROUTES = { [REVIEW_TO]: "review", [BLOCK_TO]: "block", [DOWN_TO]: "503" } as const;
 const emptyHistory = makeLookalikeChecker({ reader: replayReader({ source: "empty test history of AGENT (no RPC)", recordedAt: "test", signatures: { [`${AGENT}|200|`]: [] }, transactions: {} }) });
 
-function setup(svm: LiteSVM, plan: Plan, o: { ledger?: Ledger; dryRun?: boolean; routes?: Record<string, "allow" | "review" | "block" | "503">; failSends?: () => boolean } = {}) {
+function setup(svm: LiteSVM, plan: Plan, o: { ledger?: Ledger; dryRun?: boolean; routes?: Record<string, Route>; failSends?: () => boolean; checkPricing?: CheckPricing } = {}) {
   const seen: Seen[] = [];
   const lines: string[] = [];
   const log = new DecisionLog({ json: (l) => void lines.push(l), text: (l) => void lines.push(l) }, [KEY]);
@@ -154,7 +160,7 @@ function setup(svm: LiteSVM, plan: Plan, o: { ledger?: Ledger; dryRun?: boolean;
   let nonce = 7 + txn * 1000;
   const agent = new DemoAgent({
     chain: svmChain(svm, { failSends: o.failSends }), payer: AGENT, programId: PROGRAM, mint: MINT, noventia, log, lookalike: emptyHistory,
-    reviewTimerSeconds: WINDOW, vaults: memoryVaultStore(), dryRun: o.dryRun, nextNonce: () => nonce++,
+    reviewTimerSeconds: WINDOW, vaults: memoryVaultStore(), dryRun: o.dryRun, nextNonce: () => nonce++, checkPricing: o.checkPricing,
   });
   const ledger = o.ledger ?? memoryLedger();
   return { sched: new ScheduledPayouts({ agent, plan, ledger }), agent, ledger, seen, lines };
@@ -335,6 +341,39 @@ test("dry run: the checks run, the plan is reported, nothing is sent and the led
   assert.equal(seen.length, 3);
   assert.deepEqual(ledger.list(), []);
   assert.equal(tbal(svm, await ata(AGENT)), START);
+});
+
+test("check pricing: amount priced as USDC for the check, paid in a devnet test token", async () => {
+  assert.equal(CHECK_PRICING_NOTE, "amount priced as USDC for the check, paid in a devnet test token");
+  const plan: Plan = { limit: { perPayout: "1200", perPeriod: "1500", periodSeconds: 3600 }, payouts: [
+    { id: "small", recipient: ALLOW_TO, amount: "5", firstAt: t0 }, { id: "large", recipient: ALLOW_TO, amount: "1000", firstAt: t0 + 1 }, { id: "over", recipient: ALLOW_TO, amount: "2000", firstAt: t0 + 2 },
+  ] };
+  const routes = { [ALLOW_TO]: "by_usd" } as const;
+  // without the option the check is asked about the test mint, which it cannot value: even the small payout is a review
+  const plain = await env();
+  mkTokenAccount(plain, await ata(AGENT), MINT, AGENT, 1100n * UNIT);
+  const a = setup(plain, { ...plan, payouts: [plan.payouts[0]] }, { routes });
+  assert.deepEqual(outcomes(await a.sched.tick()), { "small#0": "in_vault" });
+  assert.equal(a.seen[0].mint, MINT);
+  assert.equal(a.lines.some((l) => l.includes(CHECK_PRICING_NOTE)), false);
+  // with the option the request names the pricing mint and the amount in its decimals; the payment stays in the test mint
+  const svm = await env();
+  mkTokenAccount(svm, await ata(AGENT), MINT, AGENT, 1100n * UNIT);
+  const { sched, seen, lines } = setup(svm, plan, { routes, checkPricing: { mint: PRICE_MINT, decimals: PRICE_DECIMALS } });
+  warp(svm, 5n);
+  assert.deepEqual(outcomes(await sched.tick()), { "small#0": "paid", "large#0": "in_vault", "over#0": "over_payout_limit" });
+  assert.deepEqual(seen.map((x) => [x.mint, x.amount]), [[PRICE_MINT, "5000000000"], [PRICE_MINT, "1000000000000"]], "the refused payout made no check");
+  assert.equal(tbal(svm, await ata(ALLOW_TO)), 5n * UNIT, "paid in the test mint, with the test mint's decimals");
+  assert.equal(tbal(svm, await ata(AGENT)), 1100n * UNIT - 1005n * UNIT);
+  const logged = lines.filter((l) => l.startsWith("{")).map((l) => JSON.parse(l) as Record<string, any>).filter((r) => r.event === "payment");
+  assert.equal(logged.length, 2);
+  for (const r of logged) {
+    assert.deepEqual(r.checkPricing, { note: CHECK_PRICING_NOTE, mint: PRICE_MINT, decimals: PRICE_DECIMALS, amountRaw: r.amountUi === "5" ? "5000000000" : "1000000000000" });
+    assert.equal(r.mint, MINT);
+  }
+  assert.equal(lines.filter((l) => !l.startsWith("{") && l.includes(CHECK_PRICING_NOTE)).length, 2, "the readable lines carry the label too");
+  await sched.cancel("large#0");
+  assert.equal(tbal(svm, await ata(AGENT)), 1100n * UNIT - 5n * UNIT, "the cancel returned the 1,000 tokens");
 });
 
 test("plan rules: limits, ids, intervals; due occurrences are listed oldest first", () => {

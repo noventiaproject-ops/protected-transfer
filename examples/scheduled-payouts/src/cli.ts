@@ -31,7 +31,16 @@ export interface PayoutsConfig {
   programId: string;
   /** How long a "review" payout stays cancellable in the vault, seconds (30..86400; default 300). */
   cancelWindowSeconds?: number;
-  noventia?: { baseUrl?: string; timeoutMs?: number; headers?: Record<string, string> };
+  noventia?: {
+    baseUrl?: string;
+    timeoutMs?: number;
+    headers?: Record<string, string>;
+    /**
+     * Devnet test runs: amount priced as USDC for the check, paid in a devnet test token. The check request names
+     * this mint (e.g. the mainnet USDC mint) with the same amount in token units; the payment uses `mint`.
+     */
+    priceAs?: { mint: string; decimals: number };
+  };
   policy?: Partial<Omit<PolicyConfig, "lookalike">> & { lookalike?: Partial<PolicyConfig["lookalike"]> };
   lookalikeMaxSignatures?: number;
   createRecipientAta?: boolean;
@@ -67,6 +76,8 @@ export function preflight(argv: string[], env: NodeJS.ProcessEnv) {
   if (!isAddress(cfg.programId)) throw new UsageError("config.programId is not an address");
   if (!isAddress(cfg.mint)) throw new UsageError("config.mint is not an address");
   if (/mainnet/i.test(cfg.rpcUrl ?? "")) throw new UsageError("refusing a mainnet RPC URL: devnet only");
+  const pa = cfg.noventia?.priceAs;
+  if (pa !== undefined && (!isAddress(pa.mint) || !Number.isInteger(pa.decimals) || pa.decimals < 0 || pa.decimals > 18)) throw new UsageError("config.noventia.priceAs needs a mint address and decimals 0..18");
   if (!cfg.plan || !cfg.plan.limit || !Array.isArray(cfg.plan.payouts)) throw new UsageError("config.plan needs a limit and a payouts list");
   return { cmd, key, dryRun, sends, signerModule: values["signer-module"], from: values.from as Address | undefined, cfg };
 }
@@ -100,6 +111,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<numb
       lookalike: makeLookalikeChecker({ rpcUrl: p.cfg.rpcUrl, maxSignatures: p.cfg.lookalikeMaxSignatures }),
       reviewTimerSeconds: p.cfg.cancelWindowSeconds ?? 300, vaults: fileVaultStore(p.cfg.vaultsFile ?? "vaults.jsonl"),
       createRecipientAta: p.cfg.createRecipientAta, dryRun: p.dryRun,
+      checkPricing: p.cfg.noventia?.priceAs ? { mint: p.cfg.noventia.priceAs.mint as Address, decimals: p.cfg.noventia.priceAs.decimals } : undefined,
     });
     const sched = new ScheduledPayouts({ agent, plan: p.cfg.plan, ledger: fileLedger(p.cfg.ledgerFile ?? "ledger.jsonl") });
     if (p.cmd === "tick") {

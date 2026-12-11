@@ -88,15 +88,27 @@ The signer module is your own code and exports `getSigner()`, as in [the demo ag
 
 `tick --dry-run` runs the checks and prints what would happen. It sends nothing and writes nothing to the ledger.
 
+## Devnet test runs: pricing the amount for the check
+
+A devnet test token has no price, so a check that looks at the size of a payment cannot value it. For test runs the config has an option:
+
+```json
+"noventia": { "priceAs": { "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", "decimals": 6 } }
+```
+
+With it the amount is priced as USDC for the check and paid in a devnet test token: the check request names the given mint with the same amount in token units, and the payment uses the configured `mint`. Every decision log line of such a payment carries `checkPricing` with the note "amount priced as USDC for the check, paid in a devnet test token". Leave the option out when the paid token is one the check can value.
+
+`scripts/devnet-run.ts` is one scripted devnet run that uses this option: a small payout (allow, paid directly), a 1,000 token payout to a young recipient (review, into the vault, then cancelled) and a payout above the limit (refused by the agent). Its default mode is a dry run that reads no key file and no API key and sends nothing.
+
 ## Tests
 
 ```
 npm test
 ```
 
-13 tests run the real token vault program in LiteSVM with mocked recipient check answers: direct payouts and repeats, the vault path with cancel and with release, a vault closed by somebody else, both limits, block, a check that cannot be read, a failed send, an unrecorded send, a restart on the same ledger file, dry run, plan rules and the CLI refusals.
+14 tests run the real token vault program in LiteSVM with mocked recipient check answers: direct payouts and repeats, the vault path with cancel and with release, a vault closed by somebody else, both limits, block, a check that cannot be read, a failed send, an unrecorded send, a restart on the same ledger file, dry run, check pricing, plan rules and the CLI refusals.
 
-Not run: the CLI against devnet with a live recipient check. The tests make no network call.
+Not run yet: a devnet run with the live recipient check. The tests make no network call. The dry run of `scripts/devnet-run.ts` reads devnet and simulates its transactions.
 
 ## Limits of this template
 
