@@ -9,7 +9,7 @@ npm run typecheck
 npm test            # offline: SOL and token clients against the real .so files in LiteSVM
 ```
 
-`npm test` needs `program/build/protected_transfer.so` and `program/build/protected_transfer_token.so`. Build it first with `../scripts/build-program.sh`.
+`npm test` needs `program/build/protected_transfer.so` and `program/build/protected_transfer_token.so`. Build both with `../scripts/build-program.sh` before running the tests.
 
 Nothing here creates, loads or stores a keypair or seed phrase.
 
@@ -52,10 +52,10 @@ The full protocol is in [docs/vault-protocol.md](../docs/vault-protocol.md). The
 ## 1. Lookalike check (`src/lookalike`)
 
 Before a send, this module reads the sender's recent history from a public Solana RPC and flags a recipient
-that shares the first and last characters with an address the sender paid before (address poisoning).
+that shares its opening and closing characters with an address the sender paid before (address poisoning).
 
-`looksAlike(A, B, { prefix, suffix })` is true when A and B are different and they share the first `prefix`
-and last `suffix` characters (default 3 and 3). The report also records dust sent from the recipient to the
+`looksAlike(A, B, { prefix, suffix })` is true when A and B are different and they share the opening `prefix`
+and closing `suffix` characters (default 3 and 3). The report also records dust sent from the recipient to the
 sender and transfers that look like payments the sender did not sign.
 
 ```ts
@@ -84,9 +84,9 @@ Instruction builders for `program/ProtectedTransfer/Program.lean`, built on `@so
 | | Accounts (in order) | Data | Who signs |
 |---|---|---|---|
 | `create` | sender (w, s), vault (w), recipient, system program | `[0, nonce u32 LE, bump, 0, 0, amount u64, delay u64, rent u64]` (32 bytes) | sender |
-| `cancel` | sender (w, s), vault (w) | `[1]` | sender, and only while `now < releaseAt` |
-| `release` | vault (w), recipient (w), sender (w) | `[2]` | nobody in the list; any fee payer, only when `now >= releaseAt` |
-| `reclaim` | sender (w, s), vault (w) | `[3]` | sender, and only when `now >= releaseAt + 7 days` (nobody released) |
+| `cancel` | sender (w, s), vault (w) | `[1]` | sender, before `releaseAt` (`now < releaseAt`) |
+| `release` | vault (w), recipient (w), sender (w) | `[2]` | nobody in the list; any fee payer, from `releaseAt` on (`now >= releaseAt`) |
+| `reclaim` | sender (w, s), vault (w) | `[3]` | sender, from `releaseAt + 7 days` on (`now >= releaseAt + 7 days`, nobody released) |
 
 ### Minimum amount
 
@@ -94,10 +94,10 @@ The **program** rejects `create` with `amount < 1,000,000` lamports (`minAmount`
 
 Why: a release credits `amount` to the recipient, and a brand-new (empty) recipient must end up rent-exempt, or the runtime rejects the release with `InsufficientFundsForRent`. Cancel is closed after the timer, so such funds would sit until the 7-day reclaim. 1,000,000 is above every 0-byte rent-exempt minimum we know of: 890,880 at the legacy 6,960 lamports/byte rate, 650,240 on mainnet-beta (and in LiteSVM) and 329,600 on devnet (public RPC reads on 2026-12-01; [rent docs](https://solana.com/developers/docs/core/rent), the rate is being lowered in stages, SIMD-0437).
 
-- `minAmountLamports` can only **raise** the floor: the effective minimum is `max(MIN_AMOUNT_LAMPORTS, minAmountLamports)`.
+- `minAmountLamports` **raises** the floor and cannot lower it: the effective minimum is `max(MIN_AMOUNT_LAMPORTS, minAmountLamports)`.
 - `getMinimumAmount(rpc)` returns `max(MIN_AMOUNT_LAMPORTS, getMinimumBalanceForRentExemption(0))`, in case the rate is ever raised.
 
-`vault = PDA([nonce as u32 little-endian, sender], programId)`. Each `(sender, nonce)` gives one live vault. The timer is 1–86 400 s. On release the recipient gets `amount` and the sender gets the rent back. On cancel the sender gets everything. Reclaim also gives the sender everything. It exists so funds cannot stay locked forever if nobody releases: release is still allowed at any time after `releaseAt`, and reclaim only opens 7 days later (`RECLAIM_DELAY_SECONDS`).
+`vault = PDA([nonce as u32 little-endian, sender], programId)`. Each `(sender, nonce)` gives one live vault. The timer is 1 to 86 400 s. On release the recipient gets `amount` and the sender gets the rent back. On cancel the sender gets everything. Reclaim also gives the sender everything. It exists so funds cannot stay locked forever if nobody releases: release is still allowed at any time after `releaseAt`, and reclaim opens 7 days later (`RECLAIM_DELAY_SECONDS`).
 
 ### Timer limits
 
@@ -110,7 +110,7 @@ The create instruction carries a delay in seconds. The caller does not pass `rel
 
 `resolveDelaySeconds(delaySeconds?)` returns the delay the SDK will encode. The constants are `SDK_DEFAULT_DELAY_SECONDS`, `SDK_MIN_DELAY_SECONDS` and `SDK_MAX_DELAY_SECONDS`.
 
-The 30-second floor exists only in the SDK. Anyone who builds the 32-byte create instruction without this SDK can still choose 1 to 29 seconds; the program keeps its own 86,400 s ceiling. Wallets or agents that show a vault from another source should read `releaseAt` from the account (`fetchVault`, `fetchTokenVault`) and treat a short remaining time accordingly.
+The 30-second floor is an SDK rule; the program does not enforce it. Anyone who builds the 32-byte create instruction without this SDK can still choose 1 to 29 seconds; the program keeps its own 86,400 s ceiling. Wallets or agents that show a vault from another source should read `releaseAt` from the account (`fetchVault`, `fetchTokenVault`) and treat a short remaining time accordingly.
 
 ```ts
 import { createSolanaRpc, address, pipe, createTransactionMessage, setTransactionMessageFeePayerSigner,
@@ -142,12 +142,12 @@ getReclaimInstruction({ programId, sender: signer, vault: ix.vault });          
 getReleaseInstruction({ programId, vault: ix.vault, recipient: v!.recipient, sender: v!.sender }); // after
 ```
 
-You can pass `sender` as a plain `Address` (for example to build an unsigned transaction for a wallet to sign later) or as a kit `TransactionSigner`. A signer is only attached to the account meta. This module does not ask for, make or hold a key.
+You can pass `sender` as a plain `Address` (for example to build an unsigned transaction for a wallet to sign later) or as a kit `TransactionSigner`. A signer is attached to the account meta and is used for nothing else. This module does not ask for, make or hold a key.
 
 For `@solana/web3.js` v1 wallets, convert:
 `new TransactionInstruction({ programId: new PublicKey(ix.programAddress), keys: ix.accounts.map(a => ({ pubkey: new PublicKey(a.address), isSigner: a.role >= 2, isWritable: (a.role & 1) === 1 })), data: Buffer.from(ix.data) })`.
 
-### Tests (local only)
+### Tests (local)
 
 `test/sol-client.test.ts` loads the real `protected_transfer.so` into LiteSVM (npm `litesvm`) with **signature verification off**. Every address is a fixed test address made of repeated bytes, which nobody has a key for, except the program itself, which is loaded at its declared devnet id (`config/devnet-program-ids.json`); one test loads it elsewhere and expects `IncorrectProgramId`. The tests cover: create (PDA accepted, state stored, balances), create with a wrong vault rejected, cancel before the timer, cancel at/after the timer rejected, cancel by a stranger or without the sender's signature rejected, release before the timer rejected, release with a wrong recipient or sender rejected, release by a third-party fee payer, double cancel and double release rejected, client-side limits, signer/no-signer metas, and `getVaultRent`/`fetchVault`. Run with `SHOW_ERRS=1` to see the program's rejection reason for each negative case.
 
@@ -157,18 +157,18 @@ For `@solana/web3.js` v1 wallets, convert:
 
 Builders for the classic SPL Token vault program (`program/ProtectedTransfer/Token.lean`). Same rules as the SOL client: the program ID is an argument, the sender is a plain address or a caller-supplied kit `TransactionSigner`, and nothing creates or loads a keypair.
 
-**Classic SPL Token only** (`TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA`). Every builder puts that program in the token slot and throws if a caller passes another `tokenProgram` (a clear message for Token-2022). `prepareTokenCreate` / `checkClassicMint` / `checkClassicTokenAccount` read the accounts and reject Token-2022 or foreign mints and token accounts before anything is sent. The program rejects them too.
+**Classic SPL Token** (`TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA`); Token-2022 is not supported. Every builder puts that program in the token slot and throws if a caller passes another `tokenProgram` (a clear message for Token-2022). `prepareTokenCreate` / `checkClassicMint` / `checkClassicTokenAccount` read the accounts and reject Token-2022 or foreign mints and token accounts before anything is sent. The program rejects them too.
 
 | Instruction | Builder | Accounts, in order (Token.lean) | Data | Who signs / when |
 |---|---|---|---|---|
-| create | `getTokenCreateInstruction`, or `prepareTokenCreate(rpc, …)` (checks accounts first) | sender (w, s), state (w), recipient, mint, senderToken (w), vaultToken (w), system program, token program | 32 bytes: `[0]` op 0, `[1..5]` nonce u32 LE, `[5]` bump, `[6..8]` padding, `[8..16]` amount, `[16..24]` delay, `[24..32]` rent | sender; 1–86 400 s timer |
-| cancel | `getTokenCancelInstruction` | sender (w, s), state (w), mint, vaultToken (w), senderToken (w), token program | `[1]` | sender, only while `now < releaseAt` |
+| create | `getTokenCreateInstruction`, or `prepareTokenCreate(rpc, …)` (checks the accounts before building) | sender (w, s), state (w), recipient, mint, senderToken (w), vaultToken (w), system program, token program | 32 bytes: `[0]` op 0, `[1..5]` nonce u32 LE, `[5]` bump, `[6..8]` padding, `[8..16]` amount, `[16..24]` delay, `[24..32]` rent | sender; 1 to 86 400 s timer |
+| cancel | `getTokenCancelInstruction` | sender (w, s), state (w), mint, vaultToken (w), senderToken (w), token program | `[1]` | sender, before `releaseAt` (`now < releaseAt`) |
 | release | `getTokenReleaseInstruction` | state (w), mint, vaultToken (w), recipientToken (w), sender (w), token program | `[2]` | anyone, when `now >= releaseAt` |
 | reclaim | `getTokenReclaimInstruction` | same as cancel | `[3]` | sender, when `now >= releaseAt + 7 days` |
 
 - `state = PDA([nonce as u32 LE, sender], programId)` (`findTokenStateAddress`), the same seeds the program signs with.
 - `rent` funds the **168-byte** state account: `getTokenStateRent(rpc)`.
-- The **vault token account must exist before create**: an initialized token account of `mint` owned by the state PDA, empty, with no delegate, no close authority, and not native. `getCreateVaultTokenAccountInstruction` builds an Associated Token Account `CreateIdempotent` for the state PDA (`findAssociatedTokenAddress`); send it first, in the same or an earlier transaction.
+- The **vault token account must exist before create**: an initialized token account of `mint` owned by the state PDA, empty, with no delegate, no close authority, and not native. `getCreateVaultTokenAccountInstruction` builds an Associated Token Account `CreateIdempotent` for the state PDA (`findAssociatedTokenAddress`); send it before create, in the same or an earlier transaction.
 - The program reads decimals from the mint and moves tokens with `TransferChecked`; the data carries no decimals.
 - Settle (cancel, release, reclaim) pays tokens, then `CloseAccount` on the vault token account (its rent goes to the sender), then the state account's lamports go to the sender. Extra tokens someone pushes into the vault follow the balance: to the sender on cancel/reclaim, to the recipient on release.
 - The refund account must be owned by the stored sender; the payout account must be owned by the stored recipient. A frozen recipient account makes release fail; reclaim after 7 days is the way out.
@@ -188,7 +188,7 @@ getTokenReleaseInstruction({ programId, state: ix.state, mint, vaultTokenAccount
   recipientTokenAccount: await findAssociatedTokenAddress({ owner: recipient, mint }), sender: signer.address });
 ```
 
-### Tests (local only)
+### Tests (local)
 
 `test/timer-limits.test.ts` (6 tests) covers the SDK timer limits: the default of 60 s, 30 and 86,400 accepted, 29 and 86,401 rejected by both builders, `releaseAt = cluster time + 60` on the real `protected_transfer.so` in LiteSVM, and a hand-built create with a 1 s delay that the program accepts (what a caller outside the SDK can do). The program itself is unchanged by the SDK default: it still accepts 1..86,400 s.
 
