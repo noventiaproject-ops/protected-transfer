@@ -16,7 +16,13 @@
  *                The program reads decimals from the mint and moves `amount` with TransferChecked.
  *   op 1 cancel  data [1]  accounts: sender (S,W), state (W), mint, vaultToken (W), senderToken (W), token  (n >= 6)
  *   op 2 release data [2]  accounts: state (W), mint, vaultToken (W), recipientToken (W), sender (W), token (n >= 6)
- *   op 3 reclaim data [3]  same accounts as cancel; only from releaseAt + 7 days.
+ *   op 3 reclaim data [3]  same accounts as cancel; from releaseAt + 7 days.
+ *   op 4 create by an SPL delegate, same data as op 0 with op = 4
+ *                accounts: authority (S,W), owner, state (W), recipient, mint, ownerToken (W), vaultToken (W),
+ *                          system program, token program                                 (n >= 9)
+ *                state = PDA([nonce u32 LE, owner], programId) and the state records the owner as the sender.
+ *                The authority signs, pays the state rent and moves the tokens as the delegate of ownerToken.
+ *                Cancel and reclaim belong to the owner; the refund goes to a token account of the owner.
  * Settle (cancel/release/reclaim) pays tokens with TransferChecked, then CloseAccount on vaultToken
  * (its rent -> sender), then empties the state account into the sender.
  * Token program: TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA only. Token-2022 is rejected by the program
@@ -175,6 +181,77 @@ export async function getTokenCreateInstruction(p: TokenCreateParams): Promise<I
       { address: p.recipient, role: AccountRole.READONLY },
       { address: p.mint, role: AccountRole.READONLY },
       { address: p.senderTokenAccount, role: AccountRole.WRITABLE },
+      { address: vaultTokenAccount, role: AccountRole.WRITABLE },
+      { address: SYSTEM_PROGRAM_ADDRESS, role: AccountRole.READONLY },
+      tokenMeta,
+    ],
+    data,
+    state,
+    bump,
+    vaultTokenAccount,
+  };
+}
+
+/** Op code of the create that an SPL delegate signs (Token.lean `opCreateDelegated`). */
+export const OP_CREATE_DELEGATED = 4;
+
+export interface TokenCreateDelegatedParams {
+  programId: Address;
+  /** The SPL delegate of `ownerTokenAccount`. It signs, pays the state rent and authorises the token transfer. */
+  authority: AddressOrSigner;
+  /** The owner of `ownerTokenAccount`. It does not sign. It is recorded as the vault's sender. */
+  owner: Address;
+  recipient: Address;
+  mint: Address;
+  /** A token account of `mint` held by `owner` on which `authority` is the approved delegate. Any such account works; it does not have to be the associated one. */
+  ownerTokenAccount: Address;
+  /** Default: the associated token account of the state PDA. */
+  vaultTokenAccount?: Address;
+  /** Any u32 with no live vault of this owner. */
+  nonce: number;
+  amount: bigint;
+  /** Seconds until release is allowed. Optional: default 60 s; the SDK accepts 30..86400. */
+  delaySeconds?: bigint;
+  /** Rent-exempt minimum for the 168-byte state account: `getTokenStateRent(rpc)`. Paid by the authority; it goes to the owner when the vault closes. */
+  rentLamports: bigint;
+  tokenProgram?: Address;
+}
+
+/**
+ * Create (op 4) signed by an SPL delegate. The vault belongs to the owner: the state PDA is derived from the
+ * owner, the state records the owner as the sender, and cancel, reclaim and every refund are the owner's.
+ * The token program checks the delegation and its remaining amount when the tokens move.
+ */
+export async function getTokenCreateDelegatedInstruction(p: TokenCreateDelegatedParams): Promise<Instruction & { state: Address; bump: number; vaultTokenAccount: Address }> {
+  const authority = addr(p.authority);
+  if (authority === p.owner) throw new Error("authority and owner are the same account: use getTokenCreateInstruction");
+  if (p.owner === p.recipient) throw new Error("recipient must differ from the owner");
+  if (u64(p.amount, "amount") === 0n) throw new RangeError("amount must be > 0");
+  const delaySeconds = resolveDelaySeconds(p.delaySeconds);
+  u64(p.rentLamports, "rentLamports");
+  const tokenMeta = classicOnly(p.tokenProgram);
+  const [state, bump] = await findTokenStateAddress({ programId: p.programId, sender: p.owner, nonce: p.nonce });
+  const vaultTokenAccount = p.vaultTokenAccount ?? (await findAssociatedTokenAddress({ owner: state, mint: p.mint }));
+  if (vaultTokenAccount === p.ownerTokenAccount) throw new Error("vault token account must differ from the owner's token account");
+
+  const data = new Uint8Array(32);
+  const dv = new DataView(data.buffer);
+  data[0] = OP_CREATE_DELEGATED;
+  data.set(u32le(p.nonce), 1);
+  data[5] = bump; // bytes 6..7 padding
+  dv.setBigUint64(8, p.amount, true);
+  dv.setBigUint64(16, delaySeconds, true);
+  dv.setBigUint64(24, p.rentLamports, true);
+
+  return {
+    programAddress: p.programId,
+    accounts: [
+      signerMeta(p.authority),
+      { address: p.owner, role: AccountRole.READONLY },
+      { address: state, role: AccountRole.WRITABLE },
+      { address: p.recipient, role: AccountRole.READONLY },
+      { address: p.mint, role: AccountRole.READONLY },
+      { address: p.ownerTokenAccount, role: AccountRole.WRITABLE },
       { address: vaultTokenAccount, role: AccountRole.WRITABLE },
       { address: SYSTEM_PROGRAM_ADDRESS, role: AccountRole.READONLY },
       tokenMeta,

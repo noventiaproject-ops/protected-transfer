@@ -13,3 +13,6 @@ open ProtectedTransfer.Verify
 #print axioms reclaim_non_sender_rejected
 #print axioms cancel_non_sender_rejected
 #print axioms minAmount_ge_legacy_rent_exempt_zero
+#print axioms pubkeyCopy_words
+#print axioms recordSender_records_owner
+#print axioms recorded_sender_is_owner

@@ -163,6 +163,34 @@ The vault token account must exist before `create`. Create it in an earlier inst
 
 Effect: the sender pays `rent` into the state account (System Program transfer, so the same two conditions on the sender account apply), the state is allocated and assigned, and `amount` tokens move from the sender token account to the vault token account with `TransferChecked`, authorised by the sender's signer flag.
 
+### create by a delegate (tag 4)
+
+Not on devnet yet. This instruction is in the source and in the local tests; the token program on devnet is the build of 5 December 2026, which has tags 0 to 3.
+
+The data is the 32 bytes of `create` with tag 4. An SPL delegate signs in place of the owner of the tokens.
+
+| # | Account | Flags | Checks |
+| --- | --- | --- | --- |
+| 0 | authority | S, W | signer flag set |
+| 1 | owner | none | differs from recipient; recorded as the vault's sender |
+| 2 | state | W | the PDA of `[nonce, owner]` with `bump` |
+| 3 | recipient | none | as in `create` |
+| 4 | mint | none | as in `create` |
+| 5 | owner token account | W | SPL token account of `mint` whose owner is account 1, initialized |
+| 6 | vault token account | W | as in `create` |
+| 7 | System Program | none | fixed address |
+| 8 | Token Program | none | `TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA` |
+
+Effect: the authority pays `rent` into the state account, the state is allocated and assigned with the seeds `[nonce, owner, bump]`, and `amount` tokens move from the owner token account to the vault token account with `TransferChecked`, authorised by the authority's signer flag. The SPL Token program accepts that transfer when the authority is the approved delegate of the owner token account and the remaining delegated amount covers `amount`. Without an `Approve`, above the delegated amount, or after a `Revoke`, the transfer fails and the whole transaction is rolled back.
+
+The state has the same layout as after `create`, with the owner in the sender field. The key of the authority is not stored. What follows from that:
+
+- `cancel` and `reclaim` need the owner's signature. The authority cannot send them.
+- A refund goes to a token account whose owner is the owner. The owner picks which one when cancelling.
+- The rent of the state account and of the vault token account goes to the owner when the vault closes. The authority paid the state rent at create, so that rent moves from the authority to the owner.
+- A refund is an ordinary transfer. It does not restore the delegated amount; the owner gives a new `Approve` when needed.
+- The owner token account can be any token account of the owner. A separate account for payouts keeps the delegation away from the owner's main balance.
+
 ### cancel (tag 1) and reclaim (tag 3)
 
 | # | Account | Flags | Checks |

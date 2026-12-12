@@ -19,6 +19,15 @@
          state = PDA([nonce_le4, sender, bump]); vaultToken must be an initialized token account of
          `mint`, owned by `state`, empty, no delegate, no close authority (client creates it first,
          e.g. as the ATA of `state`).
+    op 4 CreateDelegated  same data as op 0
+         accounts: authority (S,W), owner, state (W), recipient, mint, ownerToken (W), vaultToken (W),
+                   system program, token program
+         The authority is an SPL delegate on `ownerToken` (a token account of `mint` held by `owner`).
+         It signs, pays the state rent and authorises the token transfer; the token program checks
+         the delegation and its remaining amount. The state records `owner` as the sender and
+         state = PDA([nonce_le4, owner, bump]), so cancel and reclaim belong to the owner, the refund
+         goes to a token account held by the owner, and the rent of both accounts goes to the owner
+         when the vault closes. The authority has no right over the vault after create.
     op 1 Cancel  accounts: sender (S,W), state (W), mint, vaultToken (W), senderToken (W), token program
     op 2 Release accounts: state (W), mint, vaultToken (W), recipientToken (W), sender (W), token program
     op 3 Reclaim same accounts as Cancel; only the sender, only once releaseAt + 7 days has passed
@@ -49,6 +58,8 @@ abbrev offRelAt  : UInt64 := 144
 abbrev offBump   : UInt64 := 152
 abbrev offDec    : UInt64 := 153
 abbrev offNonce  : UInt64 := 156
+
+abbrev opCreateDelegated : UInt8 := 4
 
 -- SPL token account layout
 abbrev taMint : UInt64 := 0
@@ -84,16 +95,26 @@ abbrev taCloseTag : UInt64 := 129
   SolanaM.require ((← AccountView.dataLen st) == tSize) Err.invalidAccountData
   SolanaM.require ((← AccountView.readDataU64 st offMagic) == magic) Err.uninitializedAccount
 
-@[noinline] def create (sender : AccountView) (progId ixPtr : Ptr) (ixLen : UInt64) : SolanaM Unit := do
+/-- The step of every create that records the vault's sender: the 32-byte key at `ownerKey` is copied into
+    the sender field of the state data at `d`. It runs last, so no later write of create touches the field.
+    `Verify.recordSender_records_owner` states what it leaves in memory. -/
+@[noinline] def recordSender (d ownerKey : Ptr) : SolanaM Unit :=
+  pubkeyCopy (d + offSender) ownerKey
+
+/-- Shared create. `authority` signs, pays the state rent and authorises the token transfer.
+    `owner` holds the source token account, seeds the state PDA and is recorded as the sender.
+    Op 0 passes the same account for both; op 4 passes the delegate and the owner. -/
+@[noinline] private def createCore (authority owner st : AccountView) (progId ixPtr : Ptr) (ixLen : UInt64) :
+    SolanaM Unit := do
   SolanaM.require (ixLen >= 32) Err.invalidInstructionData
-  let st ← AccountView.nextCursor sender
   let recip ← AccountView.nextCursor st
   let mint ← AccountView.nextCursor recip
   let senderTa ← AccountView.nextCursor mint
   let vaultTa ← AccountView.nextCursor senderTa
   let sysProg ← AccountView.nextCursor vaultTa
   let tokProg ← AccountView.nextCursor sysProg
-  AccountView.requireNonDup sender
+  AccountView.requireNonDup authority
+  AccountView.requireNonDup owner
   AccountView.requireNonDup st
   AccountView.requireNonDup recip
   AccountView.requireNonDup mint
@@ -101,16 +122,17 @@ abbrev taCloseTag : UInt64 := 129
   AccountView.requireNonDup vaultTa
   AccountView.requireNonDup sysProg
   AccountView.requireNonDup tokProg
-  SolanaM.require (← AccountView.isSigner sender) Err.missingRequiredSignature
-  SolanaM.require (← AccountView.isWritable sender) Err.invalidAccountData
+  SolanaM.require (← AccountView.isSigner authority) Err.missingRequiredSignature
+  SolanaM.require (← AccountView.isWritable authority) Err.invalidAccountData
   SolanaM.require (← AccountView.isWritable st) Err.invalidAccountData
-  SolanaM.require (!(← pubkeyEq (AccountView.keyPtr sender) (AccountView.keyPtr recip))) Err.invalidArgument
+  SolanaM.require (!(← pubkeyEq (AccountView.keyPtr owner) (AccountView.keyPtr recip))) Err.invalidArgument
   checkSystemProg sysProg
   checkTokenProg tokProg
   SolanaM.require (← pubkeyEq (AccountView.ownerPtr mint) (AccountView.keyPtr tokProg)) Err.illegalOwner
   SolanaM.require ((← AccountView.dataLen mint) == 82) Err.invalidAccountData
   let dec ← AccountView.readDataU8 mint 44
-  checkTokenAccount senderTa mint (AccountView.keyPtr sender) tokProg
+  -- the source token account is held by `owner`, whoever signs
+  checkTokenAccount senderTa mint (AccountView.keyPtr owner) tokProg
   checkTokenAccount vaultTa mint (AccountView.keyPtr st) tokProg
   let vd := AccountView.dataPtr vaultTa
   SolanaM.require ((← loadU64 vd taAmount) == 0) Err.invalidAccountData
@@ -126,13 +148,13 @@ abbrev taCloseTag : UInt64 := 129
   SolanaM.require (delay > 0 && delay <= maxDelay) Err.invalidArgument
   let now ← readUnixTime
   let releaseAt ← checkedAdd64 now delay
-  systemTransfer sysProg sender st rent
-  systemAllocateSigned sysProg st tSize nonce (AccountView.keyPtr sender) bump
-  systemAssignSigned sysProg st progId nonce (AccountView.keyPtr sender) bump
-  tokenTransferChecked tokProg senderTa mint vaultTa sender amount dec
+  systemTransfer sysProg authority st rent
+  systemAllocateSigned sysProg st tSize nonce (AccountView.keyPtr owner) bump
+  systemAssignSigned sysProg st progId nonce (AccountView.keyPtr owner) bump
+  -- authorised by the signer flag of `authority`: the owner of `senderTa` (op 0) or its SPL delegate (op 4)
+  tokenTransferChecked tokProg senderTa mint vaultTa authority amount dec
   let d := AccountView.dataPtr st
   storeU64 d offMagic magic
-  pubkeyCopy (d + offSender) (AccountView.keyPtr sender)
   pubkeyCopy (d + offRecip) (AccountView.keyPtr recip)
   pubkeyCopy (d + offMint) (AccountView.keyPtr mint)
   pubkeyCopy (d + offVault) (AccountView.keyPtr vaultTa)
@@ -141,6 +163,19 @@ abbrev taCloseTag : UInt64 := 129
   storeU8 d offBump bump
   storeU8 d offDec dec
   storeU32 d offNonce nonce
+  recordSender d (AccountView.keyPtr owner)
+
+/-- Create (op 0): the sender signs and is the owner of the source token account. -/
+@[noinline] def create (sender : AccountView) (progId ixPtr : Ptr) (ixLen : UInt64) : SolanaM Unit := do
+  let st ← AccountView.nextCursor sender
+  createCore sender sender st progId ixPtr ixLen
+
+/-- CreateDelegated (op 4): `authority` signs as an SPL delegate; the account after it is the owner,
+    which does not sign and is recorded as the sender. -/
+@[noinline] def createDelegated (authority : AccountView) (progId ixPtr : Ptr) (ixLen : UInt64) : SolanaM Unit := do
+  let owner ← AccountView.nextCursor authority
+  let st ← AccountView.nextCursor owner
+  createCore authority owner st progId ixPtr ixLen
 
 /-- Pay out `amt` from the vault token account to `dest`, signed by the state PDA
     (seeds `[nonce, stored sender, bump]` read back from the state account). -/
@@ -272,6 +307,9 @@ def entrypoint (input : Ptr) : SolanaM Unit := do
   else if op == opReclaim then
     SolanaM.require (n >= 6) Err.notEnoughAccountKeys
     cancel a0 progId opReclaim
+  else if op == opCreateDelegated then
+    SolanaM.require (n >= 9) Err.notEnoughAccountKeys
+    createDelegated a0 progId ix.ptr ix.len
   else
     SolanaM.fail Err.invalidInstructionData
 

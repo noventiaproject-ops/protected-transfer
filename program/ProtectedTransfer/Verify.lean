@@ -3,6 +3,7 @@
   program goes through, as lean-svm runs it (`SolanaM` over `SvmState`). Feasibility sketch only.
 -/
 import ProtectedTransfer.Program
+import ProtectedTransfer.Token
 
 namespace ProtectedTransfer.Verify
 
@@ -90,7 +91,9 @@ theorem payoutStep_ok {op : UInt8} {ok : Bool} {now rel amt lam r sd : UInt64} {
         exact (fail_not_ok h2).elim
 
 /-- **Only the sender can cancel**: a cancel succeeds only if the sender's key matched AND it signed,
-    and only before the timer ends. -/
+    and only before the timer ends. "The sender" is the key recorded in the vault at create. For a token
+    vault created by a delegate (op 4) that key is the owner of the tokens, not the delegate that signed
+    the create (see `recordSender_records_owner` below). -/
 theorem cancel_requires_sender {ok : Bool} {now rel amt lam : UInt64} {p : UInt64 × UInt64}
     {s s' : SvmState} (h : payoutStep opCancel ok now rel amt lam s = .ok p s') :
     ok = true ∧ now < rel := by
@@ -220,5 +223,214 @@ theorem cancel_non_sender_rejected {now rel amt lam : UInt64} {p : UInt64 × UIn
   intro h
   have := (cancel_requires_sender h).1
   cases this
+
+/-! ### Create: which key is recorded as the sender
+
+  Both creates of the token vault end with `Token.recordSender d ownerKey`. Op 0 passes the key of the
+  signing sender. Op 4 (CreateDelegated) passes the key of the owner account, which does not sign; the
+  signing delegate's key is not written to the state at all. The statements below are about that
+  recording step in the lean-svm memory model. They assume what the Solana input layout gives: the
+  state data and the owner key are two 32-byte ranges that do not overlap and do not wrap around. -/
+
+/-! The memory facts below are proved here from the definitions of `readU64` and `writeU64`, by arithmetic
+  on the byte values, so that the statements about create rest on the same three standard axioms as the
+  payout rules. -/
+
+private theorem add_toNat (a k : UInt64) (h : a.toNat + k.toNat < 2 ^ 64) :
+    (a + k).toNat = a.toNat + k.toNat := by
+  rw [UInt64.toNat_add, Nat.mod_eq_of_lt h]
+
+private theorem or_shift (x y i : Nat) (hx : x < 2 ^ i) : x ||| (y <<< i) = x + y * 2 ^ i := by
+  rw [Nat.or_comm, ← Nat.shiftLeft_add_eq_or_of_lt hx, Nat.shiftLeft_eq, Nat.add_comm]
+
+private theorem b8 (x : UInt8) : x.toNat < 256 := x.toNat_lt
+
+/-- A 32-bit little-endian read as a number. -/
+private theorem readU32_toNat (s : SvmState) (a : UInt64) :
+    (s.readU32 a).toNat = (s.mem a).toNat + (s.mem (a + 1)).toNat * 2 ^ 8 + (s.mem (a + 2)).toNat * 2 ^ 16
+      + (s.mem (a + 3)).toNat * 2 ^ 24 := by
+  have h0 := b8 (s.mem a); have h1 := b8 (s.mem (a + 1)); have h2 := b8 (s.mem (a + 2)); have h3 := b8 (s.mem (a + 3))
+  unfold SvmState.readU32
+  simp only [UInt32.toNat_or, UInt32.toNat_shiftLeft, UInt8.toNat_toUInt32]
+  have e1 : (s.mem (a + 1)).toNat <<< (UInt32.toNat 8 % 32) % 2 ^ 32 = (s.mem (a + 1)).toNat <<< 8 := by
+    have : UInt32.toNat 8 % 32 = 8 := rfl
+    rw [this, Nat.shiftLeft_eq]; exact Nat.mod_eq_of_lt (by omega)
+  have e2 : (s.mem (a + 2)).toNat <<< (UInt32.toNat 16 % 32) % 2 ^ 32 = (s.mem (a + 2)).toNat <<< 16 := by
+    have : UInt32.toNat 16 % 32 = 16 := rfl
+    rw [this, Nat.shiftLeft_eq]; exact Nat.mod_eq_of_lt (by omega)
+  have e3 : (s.mem (a + 3)).toNat <<< (UInt32.toNat 24 % 32) % 2 ^ 32 = (s.mem (a + 3)).toNat <<< 24 := by
+    have : UInt32.toNat 24 % 32 = 24 := rfl
+    rw [this, Nat.shiftLeft_eq]; exact Nat.mod_eq_of_lt (by omega)
+  rw [e1, e2, e3, or_shift _ _ 8 (by omega), or_shift _ _ 16 (by omega), or_shift _ _ 24 (by omega)]
+
+private theorem readU64_toNat (s : SvmState) (a : UInt64) :
+    (s.readU64 a).toNat = (s.readU32 a).toNat + (s.readU32 (a + 4)).toNat * 2 ^ 32 := by
+  have h0 := (s.readU32 a).toNat_lt; have h1 := (s.readU32 (a + 4)).toNat_lt
+  unfold SvmState.readU64
+  simp only [UInt64.toNat_or, UInt64.toNat_shiftLeft, UInt32.toNat_toUInt64]
+  have e1 : (s.readU32 (a + 4)).toNat <<< (UInt64.toNat 32 % 64) % 2 ^ 64 = (s.readU32 (a + 4)).toNat <<< 32 := by
+    have : UInt64.toNat 32 % 64 = 32 := rfl
+    rw [this, Nat.shiftLeft_eq]; exact Nat.mod_eq_of_lt (by omega)
+  rw [e1, or_shift _ _ 32 (by omega)]
+
+private theorem beq_addr (x y : UInt64) (n : Nat) (hy : y.toNat = n) : (x == y) = decide (x.toNat = n) := by
+  subst hy
+  by_cases h : x = y
+  · subst h; simp
+  · have : x.toNat ≠ y.toNat := fun e => h (UInt64.toNat_inj.mp e)
+    simp [h, this]
+
+/-- Memory after a 64-bit little-endian write, byte by byte. -/
+private theorem mem_writeU64 (s : SvmState) (a v x : UInt64) (ha : a.toNat + 8 < 2 ^ 64) :
+    ((s.writeU64 a v).mem x).toNat =
+      if x.toNat = a.toNat + 7 then v.toNat / 2 ^ 56 % 256
+      else if x.toNat = a.toNat + 6 then v.toNat / 2 ^ 48 % 256
+      else if x.toNat = a.toNat + 5 then v.toNat / 2 ^ 40 % 256
+      else if x.toNat = a.toNat + 4 then v.toNat / 2 ^ 32 % 256
+      else if x.toNat = a.toNat + 3 then v.toNat / 2 ^ 24 % 256
+      else if x.toNat = a.toNat + 2 then v.toNat / 2 ^ 16 % 256
+      else if x.toNat = a.toNat + 1 then v.toNat / 2 ^ 8 % 256
+      else if x.toNat = a.toNat then v.toNat % 256
+      else (s.mem x).toNat := by
+  have a7 : (a + 4 + 2 + 1).toNat = a.toNat + 7 := by simp [UInt64.toNat_add]; omega
+  have a6 : (a + 4 + 2).toNat = a.toNat + 6 := by simp [UInt64.toNat_add]; omega
+  have a5 : (a + 4 + 1).toNat = a.toNat + 5 := by simp [UInt64.toNat_add]; omega
+  have a4 : (a + 4).toNat = a.toNat + 4 := by simp [UInt64.toNat_add]; omega
+  have a3 : (a + 2 + 1).toNat = a.toNat + 3 := by simp [UInt64.toNat_add]; omega
+  have a2 : (a + 2).toNat = a.toNat + 2 := by simp [UInt64.toNat_add]; omega
+  have a1 : (a + 1).toNat = a.toNat + 1 := by simp [UInt64.toNat_add]; omega
+  unfold SvmState.writeU64 SvmState.writeU32 SvmState.writeU16 SvmState.writeU8
+  simp only [beq_addr x _ _ a7, beq_addr x _ _ a6, beq_addr x _ _ a5, beq_addr x _ _ a4, beq_addr x _ _ a3,
+    beq_addr x _ _ a2, beq_addr x _ _ a1, beq_addr x a _ rfl]
+  have hv := v.toNat_lt
+  simp only [decide_eq_true_eq]
+  repeat' split
+  all_goals first
+    | omega
+    | (simp [Nat.shiftRight_eq_div_pow]; omega)
+    | simp [Nat.shiftRight_eq_div_pow]
+
+private theorem readU64_writeU64_same' (s : SvmState) (a v : UInt64) (ha : a.toNat + 8 < 2 ^ 64) :
+    (s.writeU64 a v).readU64 a = v := by
+  have a1 : (a + 1).toNat = a.toNat + 1 := by simp [UInt64.toNat_add]; omega
+  have a2 : (a + 2).toNat = a.toNat + 2 := by simp [UInt64.toNat_add]; omega
+  have a3 : (a + 3).toNat = a.toNat + 3 := by simp [UInt64.toNat_add]; omega
+  have a4 : (a + 4).toNat = a.toNat + 4 := by simp [UInt64.toNat_add]; omega
+  have a5 : (a + 4 + 1).toNat = a.toNat + 5 := by simp [UInt64.toNat_add]; omega
+  have a6 : (a + 4 + 2).toNat = a.toNat + 6 := by simp [UInt64.toNat_add]; omega
+  have a7 : (a + 4 + 3).toNat = a.toNat + 7 := by simp [UInt64.toNat_add]; omega
+  have hv := v.toNat_lt
+  apply UInt64.toNat_inj.mp
+  rw [readU64_toNat, readU32_toNat, readU32_toNat]
+  simp only [mem_writeU64 s a v _ ha, a1, a2, a3, a4, a5, a6, a7]
+  simp
+  omega
+
+/-- A 64-bit write leaves a 64-bit read of a range it does not touch unchanged. -/
+private theorem readU64_writeU64_other (s : SvmState) (a b v : UInt64)
+    (ha : a.toNat + 8 < 2 ^ 64) (hb : b.toNat + 8 < 2 ^ 64)
+    (h : a.toNat + 8 ≤ b.toNat ∨ b.toNat + 8 ≤ a.toNat) :
+    (s.writeU64 a v).readU64 b = s.readU64 b := by
+  have b1 : (b + 1).toNat = b.toNat + 1 := by simp [UInt64.toNat_add]; omega
+  have b2 : (b + 2).toNat = b.toNat + 2 := by simp [UInt64.toNat_add]; omega
+  have b3 : (b + 3).toNat = b.toNat + 3 := by simp [UInt64.toNat_add]; omega
+  have b4 : (b + 4).toNat = b.toNat + 4 := by simp [UInt64.toNat_add]; omega
+  have b5 : (b + 4 + 1).toNat = b.toNat + 5 := by simp [UInt64.toNat_add]; omega
+  have b6 : (b + 4 + 2).toNat = b.toNat + 6 := by simp [UInt64.toNat_add]; omega
+  have b7 : (b + 4 + 3).toNat = b.toNat + 7 := by simp [UInt64.toNat_add]; omega
+  have keep : ∀ x : UInt64, b.toNat ≤ x.toNat → x.toNat < b.toNat + 8 → ((s.writeU64 a v).mem x).toNat = (s.mem x).toNat := by
+    intro x h1 h2
+    rw [mem_writeU64 s a v x ha]
+    repeat' split
+    all_goals omega
+  apply UInt64.toNat_inj.mp
+  rw [readU64_toNat, readU32_toNat, readU32_toNat, readU64_toNat, readU32_toNat, readU32_toNat]
+  rw [keep b (by omega) (by omega), keep (b + 1) (by omega) (by omega), keep (b + 2) (by omega) (by omega),
+    keep (b + 3) (by omega) (by omega), keep (b + 4) (by omega) (by omega), keep (b + 4 + 1) (by omega) (by omega),
+    keep (b + 4 + 2) (by omega) (by omega), keep (b + 4 + 3) (by omega) (by omega)]
+
+/-- What a successful 32-byte key copy leaves in memory when the two ranges do not overlap: the four
+    words at `dst` are the four words that were at `src`, and the words at `src` are unchanged. -/
+theorem pubkeyCopy_words {dst src : Ptr} {s s' : SvmState}
+    (hd : dst.toNat + 32 < 2 ^ 64) (hs : src.toNat + 32 < 2 ^ 64)
+    (hsep : dst.toNat + 32 ≤ src.toNat ∨ src.toNat + 32 ≤ dst.toNat)
+    (h : pubkeyCopy dst src s = .ok () s') :
+    (s'.readU64 dst = s.readU64 src ∧ s'.readU64 (dst + 8) = s.readU64 (src + 8) ∧
+      s'.readU64 (dst + 16) = s.readU64 (src + 16) ∧ s'.readU64 (dst + 24) = s.readU64 (src + 24)) ∧
+    (s'.readU64 src = s.readU64 src ∧ s'.readU64 (src + 8) = s.readU64 (src + 8) ∧
+      s'.readU64 (src + 16) = s.readU64 (src + 16) ∧ s'.readU64 (src + 24) = s.readU64 (src + 24)) := by
+  unfold pubkeyCopy rawLoadU64 rawStoreU64 at h
+  simp only [Bind.bind, SolanaM.bind] at h
+  generalize hs1 : s.writeU64 dst (s.readU64 src) = s1 at h
+  generalize hs2 : s1.writeU64 (dst + 8) (s1.readU64 (src + 8)) = s2 at h
+  generalize hs3 : s2.writeU64 (dst + 16) (s2.readU64 (src + 16)) = s3 at h
+  cases h
+  have d8 : (dst + 8).toNat = dst.toNat + 8 := add_toNat dst 8 (by have : (8 : UInt64).toNat = 8 := rfl; omega)
+  have d16 : (dst + 16).toNat = dst.toNat + 16 := add_toNat dst 16 (by have : (16 : UInt64).toNat = 16 := rfl; omega)
+  have d24 : (dst + 24).toNat = dst.toNat + 24 := add_toNat dst 24 (by have : (24 : UInt64).toNat = 24 := rfl; omega)
+  have c8 : (src + 8).toNat = src.toNat + 8 := add_toNat src 8 (by have : (8 : UInt64).toNat = 8 := rfl; omega)
+  have c16 : (src + 16).toNat = src.toNat + 16 := add_toNat src 16 (by have : (16 : UInt64).toNat = 16 := rfl; omega)
+  have c24 : (src + 24).toNat = src.toNat + 24 := add_toNat src 24 (by have : (24 : UInt64).toNat = 24 := rfl; omega)
+  -- the source words survive every write
+  have k1 : ∀ b : UInt64, b = src ∨ b = src + 8 ∨ b = src + 16 ∨ b = src + 24 → s1.readU64 b = s.readU64 b := by
+    intro b hb; rw [← hs1]
+    rcases hb with rfl | rfl | rfl | rfl <;> exact readU64_writeU64_other s dst _ _ (by omega) (by omega) (by omega)
+  have k2 : ∀ b : UInt64, b = src ∨ b = src + 8 ∨ b = src + 16 ∨ b = src + 24 → s2.readU64 b = s1.readU64 b := by
+    intro b hb; rw [← hs2]
+    rcases hb with rfl | rfl | rfl | rfl <;> exact readU64_writeU64_other s1 (dst + 8) _ _ (by omega) (by omega) (by omega)
+  have k3 : ∀ b : UInt64, b = src ∨ b = src + 8 ∨ b = src + 16 ∨ b = src + 24 → s3.readU64 b = s2.readU64 b := by
+    intro b hb; rw [← hs3]
+    rcases hb with rfl | rfl | rfl | rfl <;> exact readU64_writeU64_other s2 (dst + 16) _ _ (by omega) (by omega) (by omega)
+  have k4 : ∀ b : UInt64, b = src ∨ b = src + 8 ∨ b = src + 16 ∨ b = src + 24 →
+      (s3.writeU64 (dst + 24) (s3.readU64 (src + 24))).readU64 b = s3.readU64 b := by
+    intro b hb
+    rcases hb with rfl | rfl | rfl | rfl <;> exact readU64_writeU64_other s3 (dst + 24) _ _ (by omega) (by omega) (by omega)
+  have i0 : src = src ∨ src = src + 8 ∨ src = src + 16 ∨ src = src + 24 := Or.inl rfl
+  have i8 : src + 8 = src ∨ src + 8 = src + 8 ∨ src + 8 = src + 16 ∨ src + 8 = src + 24 := Or.inr (Or.inl rfl)
+  have i16 : src + 16 = src ∨ src + 16 = src + 8 ∨ src + 16 = src + 16 ∨ src + 16 = src + 24 := Or.inr (Or.inr (Or.inl rfl))
+  have i24 : src + 24 = src ∨ src + 24 = src + 8 ∨ src + 24 = src + 16 ∨ src + 24 = src + 24 := Or.inr (Or.inr (Or.inr rfl))
+  refine ⟨⟨?_, ?_, ?_, ?_⟩, ⟨?_, ?_, ?_, ?_⟩⟩
+  · rw [readU64_writeU64_other s3 (dst + 24) dst _ (by omega) (by omega) (by omega), ← hs3,
+      readU64_writeU64_other s2 (dst + 16) dst _ (by omega) (by omega) (by omega), ← hs2,
+      readU64_writeU64_other s1 (dst + 8) dst _ (by omega) (by omega) (by omega), ← hs1]
+    exact readU64_writeU64_same' s dst _ (by omega)
+  · rw [readU64_writeU64_other s3 (dst + 24) (dst + 8) _ (by omega) (by omega) (by omega), ← hs3,
+      readU64_writeU64_other s2 (dst + 16) (dst + 8) _ (by omega) (by omega) (by omega), ← hs2,
+      readU64_writeU64_same' s1 (dst + 8) _ (by omega)]
+    exact k1 _ i8
+  · rw [readU64_writeU64_other s3 (dst + 24) (dst + 16) _ (by omega) (by omega) (by omega), ← hs3,
+      readU64_writeU64_same' s2 (dst + 16) _ (by omega)]
+    exact (k2 _ i16).trans (k1 _ i16)
+  · rw [readU64_writeU64_same' s3 (dst + 24) _ (by omega)]
+    exact (k3 _ i24).trans ((k2 _ i24).trans (k1 _ i24))
+  · exact (k4 _ i0).trans ((k3 _ i0).trans ((k2 _ i0).trans (k1 _ i0)))
+  · exact (k4 _ i8).trans ((k3 _ i8).trans ((k2 _ i8).trans (k1 _ i8)))
+  · exact (k4 _ i16).trans ((k3 _ i16).trans ((k2 _ i16).trans (k1 _ i16)))
+  · exact (k4 _ i24).trans ((k3 _ i24).trans ((k2 _ i24).trans (k1 _ i24)))
+
+/-- **Create records the owner as the sender.** After the recording step of a create succeeds, the
+    sender field of the state holds the four words of the key at `ownerKey`. For op 4 that key is the
+    owner account's, so the vault's sender is the owner and not the delegate that signed. -/
+theorem recordSender_records_owner {d ownerKey : Ptr} {s s' : SvmState}
+    (hd : (d + Token.offSender).toNat + 32 < 2 ^ 64) (hs : ownerKey.toNat + 32 < 2 ^ 64)
+    (hsep : (d + Token.offSender).toNat + 32 ≤ ownerKey.toNat ∨ ownerKey.toNat + 32 ≤ (d + Token.offSender).toNat)
+    (h : Token.recordSender d ownerKey s = .ok () s') :
+    s'.readU64 (d + Token.offSender) = s.readU64 ownerKey ∧
+    s'.readU64 (d + Token.offSender + 8) = s.readU64 (ownerKey + 8) ∧
+    s'.readU64 (d + Token.offSender + 16) = s.readU64 (ownerKey + 16) ∧
+    s'.readU64 (d + Token.offSender + 24) = s.readU64 (ownerKey + 24) :=
+  (pubkeyCopy_words hd hs hsep (by unfold Token.recordSender at h; exact h)).1
+
+/-- The program's own key comparison, the one cancel and reclaim use to recognise the sender, accepts
+    the owner key against the sender field that the create recorded. -/
+theorem recorded_sender_is_owner {d ownerKey : Ptr} {s s' : SvmState}
+    (hd : (d + Token.offSender).toNat + 32 < 2 ^ 64) (hs : ownerKey.toNat + 32 < 2 ^ 64)
+    (hsep : (d + Token.offSender).toNat + 32 ≤ ownerKey.toNat ∨ ownerKey.toNat + 32 ≤ (d + Token.offSender).toNat)
+    (h : Token.recordSender d ownerKey s = .ok () s') :
+    pubkeyEq (d + Token.offSender) ownerKey s' = .ok true s' := by
+  obtain ⟨⟨a0, a1, a2, a3⟩, ⟨b0, b1, b2, b3⟩⟩ :=
+    pubkeyCopy_words hd hs hsep (by unfold Token.recordSender at h; exact h)
+  unfold pubkeyEq rawLoadU64
+  simp [Bind.bind, SolanaM.bind, Pure.pure, SolanaM.pure, a0, a1, a2, a3, b0, b1, b2, b3]
 
 end ProtectedTransfer.Verify
