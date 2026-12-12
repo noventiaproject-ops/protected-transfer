@@ -1,4 +1,4 @@
-# Client: lookalike check + SOL and token protected-transfer clients
+# Client: vault client, lookalike check, SOL and token protected-transfer builders
 
 TypeScript modules for Node ≥ 22.18. Node runs the `.ts` files directly; there is no build step.
 
@@ -12,6 +12,42 @@ npm test            # offline: SOL and token clients against the real .so files 
 `npm test` needs `program/build/protected_transfer.so` and `program/build/protected_transfer_token.so`. Build it first with `../scripts/build-program.sh`.
 
 Nothing here creates, loads or stores a keypair or seed phrase.
+
+## 0. Vault client (`src/vault`): one entry for both programs
+
+`solVault` and `tokenVault` each have `create`, `cancel`, `release`, `reclaim` and `fetch`. Every call returns the instructions to send and the accounts of the vault instruction by name, in the order the program reads them. The program ids default to the devnet deployment. The client builds instructions and reads accounts; you sign and send with your own stack.
+
+Usage, 10 lines (SOL vault; `rpc` is a `@solana/kit` RPC, `signer` your `TransactionSigner`, `sendTx` your own send function):
+
+```ts
+import { solVault, vaultStage, parseVaultError } from "./src/vault/index.ts";
+
+const created = await solVault.create({ rpc, sender: signer, recipient, nonce: 1, amount: 10_000_000n, delaySeconds: 300n });
+await sendTx(created.instructions);                          // 0.01 SOL locked for 300 s
+const vault = await solVault.fetch(rpc, created.vault);      // { sender, recipient, amount, releaseAt, bump }
+if (vault && vaultStage(vault, nowUnix) === "open") {
+  try { await sendTx(solVault.cancel({ sender: signer, vault: created.vault }).instructions); }   // all back to the sender
+  catch (e) { const err = parseVaultError(e, "cancel"); console.error(err?.code, err?.message); }
+}
+// after the timer anyone can send: solVault.release({ vault: created.vault, state: vault }).instructions
+```
+
+The token vault has the same shape: `tokenVault.create({ rpc, sender, recipient, mint, nonce, amount })` returns two instructions (the vault token account, then create), and `tokenVault.release({ state, stored, createRecipientTokenAccount: payer })` adds the recipient's associated token account when it is missing.
+
+Typed parts:
+
+| Export | What it is |
+| --- | --- |
+| `SolCreateAccounts`, `SolSenderAccounts`, `SolReleaseAccounts`, `TokenCreateAccounts`, `TokenSenderAccounts`, `TokenReleaseAccounts` | The accounts of each instruction by name |
+| `VaultState`, `TokenVaultState` | The decoded vault account |
+| `vaultStage(vault, nowUnix)` and `ALLOWED` | `open`, `releasable` or `reclaimable`, and the operations each stage allows |
+| `VaultError`, `VaultErrorCode`, `parseVaultError(error, operation)` | A failed transaction as a typed error: `code` (for example `InvalidArgument`, `MissingRequiredSignature`, `AmountBelowMinimum`), `instructionIndex`, and a message that says what the code means for the operation you sent |
+
+`parseVaultError` accepts the `err` value of an RPC answer, a thrown error that carries it, or its text. It returns `null` for anything that is not an instruction error of the vault programs.
+
+Tests: `test/vault-client.test.ts`, 8 tests against both compiled programs in LiteSVM: create, cancel, release by a third party, reclaim after 7 days, the refusals as typed errors, Token-2022 refusal, error parsing and stages. Tested with LiteSVM against the same build that runs on devnet. This vault client has not been run on devnet yet.
+
+The full protocol is in [docs/vault-protocol.md](../docs/vault-protocol.md). The lower-level builders this module uses are in `src/sol` and `src/token` (sections 2 and 3).
 
 ## 1. Lookalike check (`src/lookalike`)
 
