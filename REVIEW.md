@@ -4,6 +4,8 @@ This is for whoever reviews the two on-chain programs before they go to devnet. 
 
 Status: prototype, **not audited**. Devnet only: deployed to devnet by the deployer on 2026-12-02 (the build without security.txt, §0); not on mainnet. Line numbers below refer to this commit.
 
+Token build of 12 December 2026: `Token.lean` gained a fifth instruction, create by an SPL delegate (op 4, §2.8). That build is recorded in §0 and was built and tested locally. **It is not on devnet.** Devnet runs the token build of 5 December 2026 (`eb5ad11f…5913`, 11,512 bytes) until the deployer upgrades it. The SOL program is byte-identical to the one on devnet.
+
 Devnet program ids (2026-12-01): both programs now accept only their declared devnet id (§0.1). The ids are public addresses supplied by the deployer; no key is in this repository. Nothing was deployed or upgraded by us.
 
 Scope, as of this commit:
@@ -24,12 +26,14 @@ Scope, as of this commit:
 | `program/tests/src/bin/payout_diff.rs`, `program/tests/lean/PayoutDiff.lean`, `program/tests/lean/PayoutDiffEdges.lean`, `scripts/test-payout-diff.sh` | Differential test of `payoutStep`: Lean definition vs both product `.so` files (§4.5) |
 | `client/src/sol/index.ts`, `client/test/sol-client.test.ts` | TS client and its tests against the SOL `.so` |
 | `client/src/token/index.ts`, `client/test/token-client.test.ts` | TS token client (create / cancel / release / reclaim builders, PDA and state helpers) and its tests against the token `.so` |
+| `client/test/token-delegated.test.ts` | Tests of op 4 against the token `.so`, including an upgrade rehearsal from the build on devnet (§4.3) |
 | `examples/demo-agent/` | Off-chain example agent that uses the token client. **Not on chain** and not part of what is reviewed here; see its README |
 | `scripts/deploy-devnet.sh` | Devnet deploy + deployed-bytes check (§6), locked to the three ids. **Not run** for a deploy. |
 
 Product rules the code must keep:
 
 0. **Create** (op 0): the sender signs; SOL `amount` must be at least 1,000,000 lamports (`minAmount`, §4.4).
+   **Create by a delegate** (token program, op 4): an SPL delegate of the owner's token account signs. The owner is stored as the sender, so rules 1 to 3 treat the owner as the sender and the delegate has no right over the vault after create (§2.8).
 1. **Cancel** (op 1): only the stored sender, signing, and only while `now < releaseAt`. Everything goes back to the sender.
 2. **Release** (op 2): anyone, any time once `now >= releaseAt` (no upper limit). `amount` goes to the stored recipient. Rent and any leftover lamports go to the sender (SOL). Any extra tokens go to the recipient (token, see §2.7).
 3. **Reclaim** (op 3): only the stored sender, signing, and only once `now >= releaseAt + 7 days` while the vault is still unreleased. Everything goes back to the sender. It exists so funds cannot be stuck forever when release keeps failing (for example, a frozen recipient token account).
@@ -54,18 +58,22 @@ Expected checksums. Current devnet build, with the declared program ids and the 
 <!-- current-devnet-build:begin -->
 ```
 b7a9b8e9bae50b3fbe27bc9205c8a0d19e8cb1b3e925dcb9d735bdd78ab62ec9  protected_transfer.so        (7,016 bytes)
-eb5ad11f166eaf53edcd68101ebaa5497ffa2b626d1466ac798f6a4210705913  protected_transfer_token.so  (11,512 bytes)
+c30d809b62751596af0f6d14da1e62808504821e047de62c33e44007b3c1f57f  protected_transfer_token.so  (11,992 bytes)
 ```
 <!-- current-devnet-build:end -->
 
 Both binaries rebuilt byte-identical across separate builds (`cmp`). `scripts/deploy-devnet.sh`, `scripts/test-payout-diff.sh` and `scripts/lean-verify-devnet.sh` accept only these two lines; the deploy script reads them from between the `current-devnet-build` markers above, so the older hashes below cannot be picked up by accident.
+
+The token line is the build of 12 December 2026 with op 4 (480 bytes larger). It is not on devnet yet. The token build devnet runs since 2026-12-05, which the tests load for the upgrade rehearsal (§4.3):
+
+    eb5ad11f166eaf53edcd68101ebaa5497ffa2b626d1466ac798f6a4210705913  protected_transfer_token.so  (11,512 bytes; Lean Verify bf3daddb…061d)
 
 Lean Verify hashes of the same two builds (SHA-256 of the program bytes up to the last non-zero byte; both files end in zero bytes, so these differ from the `sha256sum` lines above; see `docs/lean-verify.md`). `scripts/mainnet-deploy-check.py` and `scripts/lean-verify-devnet.sh` compare the program data on chain with these values. There is no mainnet line: the current build accepts only the devnet ids (§0.1), so a mainnet run needs a new build with its own ids, new hashes and a line here first.
 
 <!-- program-hashes:begin -->
 ```
 devnet 98nkVrG2a1agCdsSVQxGjJDZsn5kVrjU7paHbUrkpR5D lean_verify_sha256=4385bd7f828c76bc1ddf4c97434b7f29b73e1b89625a5609fd9fe4d20e5183ba size=7016 (protected_transfer.so, SOL vault, with security.txt)
-devnet 8F9a5e1k4VsgUtiT43ZbdrvrRL3Rb8ptumqmqE2aomVo lean_verify_sha256=bf3daddbd3d8e1ca24b2c033fc654ccbd2be90f31f275e9de983bb1aeca2061d size=11512 (protected_transfer_token.so, token vault, with security.txt)
+devnet 8F9a5e1k4VsgUtiT43ZbdrvrRL3Rb8ptumqmqE2aomVo lean_verify_sha256=1547ab0b8a06061bcd9078943bfa278b91c0667855508ad6e7011cebd4401b61 size=11992 (protected_transfer_token.so, token vault, with security.txt)
 ```
 <!-- program-hashes:end -->
 
@@ -124,7 +132,9 @@ Both programs carry a [security.txt](https://github.com/neodyme-labs/solana-secu
 - **Rebuilt on 5 December 2026.** After the `policy` value was changed to the SECURITY.md link, both programs were rebuilt (Lean 4.36.0, `scripts/build-program.sh`) and the three blocks in §0 were recorded again with `scripts/record-security-txt-build.py`. The lean-svm output is unchanged (`6c5fe5db…`, `156bbff8…`); the security.txt test, the LiteSVM tests and the payout-diff test pass on this build, and the Lean Verify image (`scripts/lean-verify-devnet.sh build`) rebuilds the same bytes.
 - **Size.** This build is 7,016 and 11,512 bytes (432 bytes larger than the build devnet ran until 2026-12-05, 6,584 and 11,080). The devnet upgrade of 2026-12-05 (slots 529815178 and 529815262) let the Agave 4.3.2 CLI extend the program data during `solana program deploy`; an explicit `solana program extend` by 432 bytes was refused by that CLI as below its minimum. Read after the upgrade: program data accounts of 7,061 and 11,557 bytes, which is the 45-byte header plus 7,016 and 11,512; `solana program dump` hashes to the two sha256 values in §0, and `scripts/lean-verify-devnet.sh check` printed the same hash built and on chain for both programs.
 
-`program/build/axioms.log` should list only `[propext, Classical.choice, Quot.sound]` for each theorem in `Axioms.lean` (`reclaimDelay_eq` and `minAmount_ge_legacy_rent_exempt_zero` are proved by `decide` and show no axioms). That means no `sorry`, no `native_decide`, and no `bv_decide` native axioms.
+- **Token build of 12 December 2026 (op 4).** 11,992 bytes, 480 more than the token build on devnet; the lean-svm output alone is 11,560 bytes (`37e3179e…650e`). The SOL build is unchanged. Read on devnet on 12 December 2026 (read-only RPC): the token program data account is 11,557 bytes, the 45-byte header plus 11,512, so the upgrade needs 480 more bytes. The rent-exempt minimum the RPC returned is 30,088,875 lamports for 11,557 bytes and 31,324,875 for 12,037, a difference of 1,236,000 lamports. The upgrade has not been run.
+
+`program/build/axioms.log` should list only `[propext, Classical.choice, Quot.sound]` for each theorem in `Axioms.lean`, the three about the recorded sender included (`reclaimDelay_eq` and `minAmount_ge_legacy_rent_exempt_zero` are proved by `decide` and show no axioms). That means no `sorry`, no `native_decide`, and no `bv_decide` native axioms.
 
 ---
 
@@ -158,9 +168,9 @@ Instruction data: byte 0 = op.
 
 ### 1.1 Entrypoint (`entrypoint` L183–202) and account counts
 
-- Requires `ix.len >= 1`. Any op other than 0–3 fails with `invalidInstructionData`.
+- Requires `ix.len >= 1`. Any op other than 0–3 (SOL) or 0–4 (token) fails with `invalidInstructionData`.
 - `progId` is the executing program id that the loader appends after the instruction data (`Input.parseIxOnly`).
-- **Declared id first:** `DeclaredId.checkSolProgramId progId` (`Program.lean` L186; token: `checkTokenProgramId`, `Token.lean` L260) fails with `IncorrectProgramId` unless `progId` is the declared devnet id (§0.1). It runs before the instruction-length and account-count checks.
+- **Declared id first:** `DeclaredId.checkSolProgramId progId` (`Program.lean` L186; token: `checkTokenProgramId`, `Token.lean` L295) fails with `IncorrectProgramId` unless `progId` is the declared devnet id (§0.1). It runs before the instruction-length and account-count checks.
 - Too few accounts fails with `notEnoughAccountKeys` **before** any account is read, so no handler walks past the end of the account list:
 
 | Program | Op | Accounts (order) | Minimum `n` | Where |
@@ -169,10 +179,11 @@ Instruction data: byte 0 = op.
 | SOL | 1 cancel | sender, vault | 2 | L193 |
 | SOL | 2 release | vault, recipient, sender | 3 | L196 |
 | SOL | 3 reclaim | sender, vault | 2 | L199 |
-| Token | 0 create | sender, state, recipient, mint, senderToken, vaultToken, system, token | 8 | `Token.lean` L264 |
-| Token | 1 cancel | sender, state, mint, vaultToken, senderToken, token | **6** (was 5, fixed) | L267 |
-| Token | 2 release | state, mint, vaultToken, recipientToken, sender, token | 6 | L270 |
-| Token | 3 reclaim | same as cancel | 6 | L273 |
+| Token | 0 create | sender, state, recipient, mint, senderToken, vaultToken, system, token | 8 | `Token.lean` L299 |
+| Token | 1 cancel | sender, state, mint, vaultToken, senderToken, token | **6** (was 5, fixed) | L302 |
+| Token | 2 release | state, mint, vaultToken, recipientToken, sender, token | 6 | L305 |
+| Token | 3 reclaim | same as cancel | 6 | L308 |
+| Token | 4 create by a delegate | authority, owner, state, recipient, mint, ownerToken, vaultToken, system, token | 9 | L311 |
 
 Each minimum equals the number of slots the handler reads. Every op has a too-few-accounts test (§4).
 
@@ -259,7 +270,7 @@ The SPL token-account fields read are:
 
 The mint is checked as length 82, and decimals are read at offset 44.
 
-### 2.1 `checkTokenAccount(ta, mint, ownerKey, tokProg)` (L69–78)
+### 2.1 `checkTokenAccount(ta, mint, ownerKey, tokProg)` (L80–89)
 
 `ta` must:
 - not be a duplicate slot,
@@ -269,53 +280,55 @@ The mint is checked as length 82, and decimals are read at offset 44.
 - have `mint` field == mint key and `owner` field == `ownerKey`,
 - have state == 1 (initialized, not frozen).
 
-### 2.2 `checkState` (L80–85)
+### 2.2 `checkState` (L91–96)
 
 The state account must not be a dup slot, must be writable, and must have **owner == progId**, length 168 and magic `NOPTKT01`.
 
 ### 2.3 `create`: `[sender, state, recipient, mint, senderToken, vaultToken, system, token]`
 
+Since the op 4 change the body of create is `createCore authority owner st` (L107–166). Op 0 (`create`, L169–171) passes the sender as both `authority` and `owner`, so every check below reads the sender exactly as before; op 4 is in §2.8.
+
 | Check | Where |
 |---|---|
-| ix ≥ 32 bytes; at least 8 accounts | L88, L264 |
-| **all eight slots** not dup (sender, state, recipient, mint, senderToken, vaultToken, system, token) | L96–103 |
-| sender **signer** + writable; state writable | L104–106 |
-| **recipient ≠ sender** (new; SOL already had it). The duplicate check fires first in practice. | L107 |
-| system program pinned | L108 |
-| **token program pinned to `TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA` only** (`checkTokenProg`, not `checkTokenOr2022Prog`) | L109 |
-| mint owned by token program, length 82; decimals read from mint | L110–112 |
-| senderToken: `checkTokenAccount` with owner = sender | L113 |
-| vaultToken: `checkTokenAccount` with owner = **state PDA**; amount == 0; no delegate; no close authority; **not native** (no wrapped SOL) | L114–119 |
-| `amount > 0`; `0 < delay ≤ 86 400`; `releaseAt` overflow-checked | L125–128 |
-| PDA: fund state with `rent`, then `Allocate` + `Assign` **signed** with `[nonce, sender, bump]` | L129–131 |
-| `TransferChecked(senderToken → vaultToken, amount, decimals)`, signed by the sender (unsigned CPI; sender's signature is forwarded) | L132 |
-| state written: sender, recipient, mint, vault key, amount, releaseAt, bump, decimals, nonce | L133–143 |
+| ix ≥ 32 bytes; at least 8 accounts | L109, L299 |
+| **all eight slots** not dup (sender, state, recipient, mint, senderToken, vaultToken, system, token) | L116–124 |
+| sender **signer** + writable; state writable | L125–127 |
+| **recipient ≠ sender** (new; SOL already had it). The duplicate check fires first in practice. | L128 |
+| system program pinned | L129 |
+| **token program pinned to `TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA` only** (`checkTokenProg`, not `checkTokenOr2022Prog`) | L130 |
+| mint owned by token program, length 82; decimals read from mint | L131–133 |
+| senderToken: `checkTokenAccount` with owner = sender | L135 |
+| vaultToken: `checkTokenAccount` with owner = **state PDA**; amount == 0; no delegate; no close authority; **not native** (no wrapped SOL) | L136–141 |
+| `amount > 0`; `0 < delay ≤ 86 400`; `releaseAt` overflow-checked | L147–150 |
+| PDA: fund state with `rent`, then `Allocate` + `Assign` **signed** with `[nonce, sender, bump]` | L151–153 |
+| `TransferChecked(senderToken → vaultToken, amount, decimals)`, signed by the sender (unsigned CPI; sender's signature is forwarded) | L155 |
+| state written: sender, recipient, mint, vault key, amount, releaseAt, bump, decimals, nonce | L156–165 |
 
 ### 2.4 `cancel` (op 1) and `reclaim` (op 3): `[sender, state, mint, vaultToken, senderToken, token]`
 
-One handler, `cancel (sender) (progId) (op)` L218–236.
+One handler, `cancel (sender) (progId) (op)` L253–271.
 
 | Check | Where |
 |---|---|
-| sender, mint, vaultToken, senderToken, token program not dup | L224–228 |
-| `checkState`; sender writable | L229–230 |
-| senderToken: `checkTokenAccount` with owner = **stored sender** (the refund can only land in the sender's own account) | L233 |
-| `senderOk = key == stored sender && is_signer` | L234–236 |
-| settle: token program pinned again; mint == stored mint; vaultToken key == stored vault; sender account == stored sender | `settle` L196–200 |
-| `payoutStep op` on the **vault token balance** (cancel: before the timer; reclaim: from `releaseAt + 7 days`, checked add) | L205 |
-| pay `s` = whole balance to senderToken (`TransferChecked`, PDA-signed with stored seeds and stored decimals) | `payTokens` L147–153 |
-| **CloseAccount** (SPL opcode 9) on vaultToken, destination = sender wallet, authority = state PDA (signed) | `closeVaultToken` L158–189 |
-| state magic := 0, state lamports moved to the sender (checked add) | L211–215 |
+| sender, mint, vaultToken, senderToken, token program not dup | L259–263 |
+| `checkState`; sender writable | L264–265 |
+| senderToken: `checkTokenAccount` with owner = **stored sender** (the refund can only land in the sender's own account) | L268 |
+| `senderOk = key == stored sender && is_signer` | L269–271 |
+| settle: token program pinned again; mint == stored mint; vaultToken key == stored vault; sender account == stored sender | `settle` L231–235 |
+| `payoutStep op` on the **vault token balance** (cancel: before the timer; reclaim: from `releaseAt + 7 days`, checked add) | L240 |
+| pay `s` = whole balance to senderToken (`TransferChecked`, PDA-signed with stored seeds and stored decimals) | `payTokens` L182–188 |
+| **CloseAccount** (SPL opcode 9) on vaultToken, destination = sender wallet, authority = state PDA (signed) | `closeVaultToken` L193–224 |
+| state magic := 0, state lamports moved to the sender (checked add) | L246–250 |
 
 ### 2.5 `release`: `[state, mint, vaultToken, recipientToken, sender, token]`
 
 | Check | Where |
 |---|---|
-| `checkState` | L244 |
-| mint, vaultToken, recipientToken, sender, token program not dup; sender writable | L245–250 |
-| recipientToken: `checkTokenAccount` with owner = **stored recipient**, state == 1 (a **frozen** recipient account is rejected here, before SPL) | L253 |
-| settle as in cancel, with `op = release`, `senderOk = false` | L255 |
-| pay `amount` and then `balance − amount` both to recipientToken; then CloseAccount (rent → sender); state lamports → sender | `settle` L206–215 |
+| `checkState` | L279 |
+| mint, vaultToken, recipientToken, sender, token program not dup; sender writable | L280–285 |
+| recipientToken: `checkTokenAccount` with owner = **stored recipient**, state == 1 (a **frozen** recipient account is rejected here, before SPL) | L288 |
+| settle as in cancel, with `op = release`, `senderOk = false` | L290 |
+| pay `amount` and then `balance − amount` both to recipientToken; then CloseAccount (rent → sender); state lamports → sender | `settle` L241–250 |
 
 ### 2.6 Reclaim and frozen accounts
 
@@ -332,9 +345,37 @@ One handler, `cancel (sender) (progId) (op)` L218–236.
 
 ---
 
+### 2.8 `createDelegated` (op 4): `[authority, owner, state, recipient, mint, ownerToken, vaultToken, system, token]`
+
+For a payment made by an agent from a token account the owner has delegated to it with SPL `Approve`. Same 32-byte data as op 0. `createDelegated` (L175–178) reads `authority`, then `owner`, then calls the same `createCore` as op 0 with the two roles apart.
+
+| Check | Where |
+|---|---|
+| at least 9 accounts | L311 |
+| authority and owner both not dup, then the seven slots of op 0 | L116–124 |
+| **authority signs** and is writable. The owner does **not** sign | L125–126 |
+| recipient ≠ **owner** | L128 |
+| ownerToken: `checkTokenAccount` with owner = **owner** (the key of the second account), whoever signs | L135 |
+| vaultToken, amount, delay: as op 0 | L136–150 |
+| state rent is paid by the **authority** (system `Transfer`); PDA seeds are `[nonce, owner, bump]` | L151–153 |
+| `TransferChecked(ownerToken → vaultToken)` with the authority as the signing account. The program does not read the delegate field: **the SPL Token program** accepts the transfer only if the authority is the account's owner or its delegate with enough delegated amount left, and lowers the delegated amount | L155 |
+| state written as op 0; the sender field is written last, from the **owner** key (`recordSender`) | L156–166 |
+
+Consequences, all from the stored sender being the owner:
+
+- Cancel and reclaim need the owner's signature. The delegate's key is not stored anywhere in the state, so the delegate cannot cancel, reclaim or redirect a vault it created.
+- A refund goes to a token account held by the owner (any such account of the mint, chosen by the owner at cancel time). The state rent the delegate paid and the vault token account's rent go to the owner's wallet when the vault closes.
+- The owner ends the delegation with one SPL `Revoke`. After it, op 4 fails inside the token program and leaves nothing behind. Vaults already created stay as they are and settle by the same rules.
+- What the delegate **can** do while the delegation holds: create vaults up to the delegated amount, to recipients of its choice. The delegated amount is the limit the chain enforces. The owner can cancel each vault before `releaseAt`.
+- If the authority is the owner itself, op 4 behaves as op 0 with one more account, as long as the two accounts are different keys (the same key twice is a duplicate slot and is rejected).
+
+Ops 1 to 3, the 168-byte state layout and the PDA seeds of existing vaults are unchanged: a vault created by the earlier token build is closed by this build (upgrade rehearsal, §4.3).
+
+---
+
 ## 3. What the proofs cover, exactly
 
-All theorems are in `Verify.lean`. They are about **one function, `payoutStep`** (`Program.lean` L66–82), the pure decision both programs call before moving anything. They are stated over lean-svm's `SolanaM` semantics (`SvmState`). `program/Axioms.lean` prints the axioms of each; all use only the standard three (`reclaimDelay_eq`, by `decide`, may show none). Below, "succeeds" means `payoutStep op ok now rel amt bal s = .ok (toRecipient, toSender) s'`, and `ok` is the `senderOk` flag.
+All theorems are in `Verify.lean`. Those in the first table are about **one function, `payoutStep`** (`Program.lean` L66–82), the pure decision both programs call before moving anything. They are stated over lean-svm's `SolanaM` semantics (`SvmState`). `program/Axioms.lean` prints the axioms of each; all use only the standard three (`reclaimDelay_eq`, by `decide`, may show none). Below, "succeeds" means `payoutStep op ok now rel amt bal s = .ok (toRecipient, toSender) s'`, and `ok` is the `senderOk` flag.
 
 | Theorem | Statement |
 |---|---|
@@ -353,9 +394,19 @@ All theorems are in `Verify.lean`. They are about **one function, `payoutStep`**
 | `payout_drains_vault` | `toRecipient ≤ bal`, `toSender ≤ bal − toRecipient`, and `bal − toRecipient − toSender = 0` (vault empty, so CloseAccount can succeed) |
 | `only_cancel_release_or_reclaim` | success ⇒ op is cancel, release or reclaim (renamed from `only_cancel_or_release`) |
 
-Helper lemmas (`bind_ok`, `require_ok`, `pure_ok`, `fail_not_ok`, `checkedAdd64_ok`) are used by the above.
+Three more theorems are about the last step of create, `recordSender` (`Token.lean` L101–102), in lean-svm's memory model:
 
-**Scope, exactly:** these say what the decision function returns for given inputs. "A non-sender cannot cancel/reclaim" is proven as "`ok = false` ⇒ failure"; that `ok` really means "key matches stored sender and signed" is code (`Program.lean` L166–169, `Token.lean` L234–236) checked by tests, not proof. Nothing here covers the handlers, account wiring, the Clock read, or any CPI (§5).
+| Theorem | Statement |
+|---|---|
+| `pubkeyCopy_words` | if `pubkeyCopy dst src` succeeds, each of the four 64-bit words at `dst` then holds what the word at `src` held before, and the words at `src` are unchanged. Hypotheses: the two 32-byte ranges do not overlap and neither wraps past 2^64 |
+| `recordSender_records_owner` | the same for `recordSender d ownerKey`: the sender field of the state data at `d` then holds the 32 bytes of the owner key |
+| `recorded_sender_is_owner` | after `recordSender`, `pubkeyEq (d + offSender) ownerKey` returns `true`. This is the comparison cancel and reclaim use to recognise the sender (`Token.lean` L269) |
+
+Their limits: they cover that one step and say nothing about the rest of create (which account is passed as the owner, the checks before it, the CPIs). That `createCore` calls `recordSender` last with the owner's key is code (L166), checked by tests. The non-overlap and no-wrap hypotheses are assumptions about where the loader places the state data and the account key; they hold for the loader's input layout and are not proven here.
+
+Helper lemmas (`bind_ok`, `require_ok`, `pure_ok`, `fail_not_ok`, `checkedAdd64_ok`, and private byte-level lemmas for `readU64` / `writeU64`) are used by the above.
+
+**Scope, exactly:** the `payoutStep` theorems say what the decision function returns for given inputs. "A non-sender cannot cancel/reclaim" is proven as "`ok = false` ⇒ failure"; that `ok` really means "key matches stored sender and signed" is code (`Program.lean` L166–169, `Token.lean` L269–271) checked by tests, not proof. Nothing here covers the handlers, account wiring, the Clock read, or any CPI (§5).
 
 ---
 
@@ -477,6 +528,20 @@ Both files load the program at its declared devnet id (read from `config/devnet-
 
 `client/test/token-client.test.ts` (9 tests, real `protected_transfer_token.so` with the SPL Token and ATA programs bundled in npm `litesvm`): create through `prepareTokenCreate` (PDA, bump, state layout and `fetchTokenVault` match `Token.lean`); cancel before the timer; release by a third party after the timer (early and second release rejected); cancel at the timer rejected, reclaim rejected before `releaseAt + 7 days` and for a non-sender, accepted after; wrong mint; Token-2022 (client and on chain ⇒ `IncorrectProgramId`); recipient == sender; too few accounts for all four instructions ⇒ `NotEnoughAccountKeys`.
 
+`client/test/token-delegated.test.ts` (9 tests, the token build of 12 December 2026; the delegation is made with the real SPL `Approve` and ended with the real `Revoke`):
+
+1. Create by a delegate: tokens leave the owner's payout account, the stored sender is the owner, the delegated amount shrinks by the amount.
+2. Cancel: the owner cancels inside the window and gets the tokens and both rents; a cancel signed by the delegate is rejected.
+3. Release after the timer by a third party: tokens to the recipient, rents to the owner.
+4. Reclaim after `releaseAt + 7 days` by the owner; the delegate is rejected.
+5. No delegation, an amount above the delegated amount, a used-up delegation, and after `Revoke`: create is rejected and leaves no state account.
+6. Refusals: no signature, a token account held by somebody else, owner = recipient, the same account twice, too few accounts.
+7. The payout account is a separate token account of the owner (a plain token account beside the associated one); the main account is untouched, and the owner chooses where a refund lands.
+8. Op 0 next to op 4: a sender-signed create still works and both kinds of vault settle side by side.
+9. **Upgrade rehearsal:** three vaults are created by the token build that runs on devnet (`eb5ad11f…5913`, the test checks the hash of the file it loads), the program at the same id is replaced with this build, and the three vaults are closed by cancel, release and reclaim. It needs a copy of the devnet build at `program/build/deployed/protected_transfer_token.so` (or `DEPLOYED_TOKEN_SO`); the file is not in git.
+
+Run on 12 December 2026 with this build: 9/9. In LiteSVM, replacing a program is `addProgram` at the same address. That shows the new code reads old state; it is not a run of the upgradeable loader (§5 item 11).
+
 `client/test/lookalike.test.ts` (7 tests) covers the off-chain lookalike check. It has nothing to do with on-chain safety. Client total on this branch: `npm test` reports 62/62 (node:test count, includes the case and spec-vector files).
 
 `examples/demo-agent/` (13 tests; the token program is loaded at its declared id) is an example payment agent built on the token client and the lookalike check. It is off-chain, sends nothing in tests (LiteSVM, mocked Noventia HTTP) and adds nothing to what the programs guarantee.
@@ -519,7 +584,7 @@ Run: `./scripts/test-payout-diff.sh` (optional args `[seed] [random SOL cases] [
 | SOL (3,120 edge + 200,000 random) | 179,571 | 37,356 | 67,367 | 37,281 | 34,137 | 3,430 | 23,549 |
 | Token (3,120 edge + 100,000 random) | 91,564 | 19,026 | 34,585 | 18,974 | 17,220 | 1,759 | 11,556 |
 
-- **Not compared, and why.** op 0 and op ≥ 4 never reach `payoutStep` in either `.so`: the entrypoint sends op 0 to `create`, which returned `NotEnoughAccountKeys` with the 2 or 6 accounts given, and rejects op ≥ 4 with `InvalidInstructionData`. Lean's `payoutStep` returns `InsufficientFunds` when `amount > vaultLamports`, else `InvalidInstructionData`, for these ops. Those Lean answers are recorded and kernel-checked (edge set) but are **not** a comparison with the binary. Also, a SOL account with 0 lamports does not exist, so a SOL `vaultLamports = 0` case cannot reach `payoutStep` (the `.so` returned `IllegalOwner` for all 2,107 such cases). `vaultLamports = 0` is covered through the token program, where a 0 token balance is a real state.
+- **Not compared, and why.** op 0 and op ≥ 4 never reach `payoutStep` in either `.so`: the entrypoint sends op 0 to `create`, which returned `NotEnoughAccountKeys` with the 2 or 6 accounts given, and rejects op ≥ 4 with `InvalidInstructionData` (in the token build of 12 December 2026, op 4 goes to `createDelegated`, which also stops at the account count; ops 5 and above are rejected as before). Lean's `payoutStep` returns `InsufficientFunds` when `amount > vaultLamports`, else `InvalidInstructionData`, for these ops. Those Lean answers are recorded and kernel-checked (edge set) but are **not** a comparison with the binary. Also, a SOL account with 0 lamports does not exist, so a SOL `vaultLamports = 0` case cannot reach `payoutStep` (the `.so` returned `IllegalOwner` for all 2,107 such cases). `vaultLamports = 0` is covered through the token program, where a 0 token balance is a real state.
 - **Release and `senderOk`:** the program always passes `false` for release. For all 90,907 release cases, the Lean side was also evaluated with the other `senderOk` value, and the result was identical.
 - **The harness can see a difference.** As a negative control, three mutants of the Lean definition were run locally against the same `.so` (5,000 + 2,500 random cases plus the edges) and then reverted; nothing was committed.
   - `now <= releaseAt` for cancel: 110 mismatches.
@@ -579,7 +644,14 @@ Run: `./scripts/test-payout-diff.sh` (optional args `[seed] [random SOL cases] [
 12. **Deploy-time trust is outside the code.** Whoever holds the **upgrade authority** can replace the program. "Noventia has no role" needs the program to be deployed **immutable** (`--final`) or with the authority set to none (`solana program set-upgrade-authority <id> --final`). Neither has happened, and the deploy script deliberately does not do it.
 13. **Token-2022 is rejected, not supported.** Classic SPL Token only, by design.
 14. **Declared-id check: tested, not proven.** `checkSolProgramId` / `checkTokenProgramId` are covered by LiteSVM tests (right id runs, other id ⇒ `IncorrectProgramId`) and by an `lddw`-immediate scan of both ELFs, not by a Lean theorem. The three public addresses come from the deployer; whether he holds the matching keypairs is checked only at deploy time (`solana address -k`, §6).
-15. **Not audited.**
+15. **Create by a delegate (op 4, §2.8): what is and is not covered.**
+   - The delegation itself (who is the delegate, how much is left) is checked by the SPL Token program inside the `TransferChecked` CPI. The program does not read it. This is tested in LiteSVM with the real SPL Token program and is not proven.
+   - The three theorems about `recordSender` cover the recording step alone (§3). That the owner account passed to it is the holder of the source token account rests on `checkTokenAccount` (code + tests).
+   - Inside the delegated amount the delegate chooses the recipient, the amount and the delay. The chain enforces the amount limit and the owner's cancel window; any other limit (per recipient, per day) is off-chain policy of the agent.
+   - The delegate pays the state rent and does not get it back; it goes to the owner when the vault closes. Tested.
+   - Untested for op 4: a frozen owner token account, non-canonical bumps, and a rent argument below the minimum (the same gaps as op 0).
+   - The upgrade rehearsal replaces the program in LiteSVM. The devnet upgrade itself has not been run, and this build has had no devnet transaction.
+16. **Not audited.**
 
 Fixed in earlier rounds: token cancel now needs 6 accounts (was 5); `requireNonDup` on every slot (the old "duplicate-slot handling" gap); token create rejects recipient == sender. Fixed this round: the SOL minimum amount is enforced on chain (`minAmount`, §4.4), closing the client-only gap; the LiteSVM rent value is corrected (650,240).
 

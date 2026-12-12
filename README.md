@@ -409,9 +409,12 @@ Expected `sha256` of the built programs (REVIEW.md §0 is the reference the scri
 <!-- readme-build-hashes:begin -->
 ```
 b7a9b8e9bae50b3fbe27bc9205c8a0d19e8cb1b3e925dcb9d735bdd78ab62ec9  protected_transfer.so        (7,016 bytes)
-eb5ad11f166eaf53edcd68101ebaa5497ffa2b626d1466ac798f6a4210705913  protected_transfer_token.so  (11,512 bytes)
+c30d809b62751596af0f6d14da1e62808504821e047de62c33e44007b3c1f57f  protected_transfer_token.so  (11,992 bytes)
 ```
 <!-- readme-build-hashes:end -->
+
+The token line is the build of 12 December 2026 (create by a delegate, op 4). It is not on devnet yet; devnet runs
+the token build of 5 December 2026 (`eb5ad11f…5913`, 11,512 bytes) until the upgrade.
 
 `program/build/base/` holds the lean-svm output alone (the code that runs); `program/build/` holds the files with the
 security.txt section.

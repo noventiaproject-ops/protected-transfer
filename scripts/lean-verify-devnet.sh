@@ -24,10 +24,10 @@
 set -euo pipefail
 
 # ---- fixed facts ---------------------------------------------------------------------------------------
-# git object ids of the program sources the two deployed builds were made from (git rev-parse HEAD:<path>)
-SOURCES="ab150cfe713fc7d88dcf9fe61a7000e40759725f:program/ProtectedTransfer
+# git object ids of the program sources the two builds recorded in REVIEW.md were made from (git rev-parse HEAD:<path>)
+SOURCES="5786b9917eb5548c47034d4290cf2bc0dc36d16b:program/ProtectedTransfer
 3b0cdc0516b031557aec5106fa79f915ba19ae2a:program/ProtectedTransfer.lean
-bf9ed90057a80a44f2c0cbff13e5926c94591aca:program/Axioms.lean
+3f5a8c293dddf3d216f7af4370a75fcad739257d:program/Axioms.lean
 00f848359b1cdaf7c12cd6b7acc5b4364752e154:program/lean-toolchain
 8eba2bbbb01de950890db73060b4254dd27f4e3e:program/lake-manifest.json
 70fdc11899b88d5b99689c47112a622bd7739e6c:config"
@@ -94,9 +94,9 @@ step_selftest() {
   [ "$(cat program/lean-toolchain)" = "leanprover/lean4:v$TOOLCHAIN_TAG" ] || fail "program/lean-toolchain is not v$TOOLCHAIN_TAG"
   say "  ok   program/lean-toolchain is v$TOOLCHAIN_TAG"
   for e in $SOURCES; do
-    [ "$(git rev-parse "HEAD:${e#*:}" 2>/dev/null)" = "${e%%:*}" ] || fail "${e#*:} differs from the sources of the deployed builds"
+    [ "$(git rev-parse "HEAD:${e#*:}" 2>/dev/null)" = "${e%%:*}" ] || fail "${e#*:} differs from the sources of the recorded builds"
   done
-  say "  ok   the program sources (Lean modules, toolchain, lean-svm pin) and config/ are the ones the deployed builds were made from"
+  say "  ok   the program sources (Lean modules, toolchain, lean-svm pin) and config/ are the ones the recorded builds were made from"
   say "  info the .so files also carry a security.txt section (program/SecurityTxt.lean, values in program/security-txt.conf):"
   grep -E '^(project_url|policy|source_code)=' program/security-txt.conf | sed 's/^/         /'
   if grep -q '=FOUNDER-BLANK' program/security-txt.conf; then say "  WARN security-txt.conf still holds FOUNDER-BLANK placeholders: not the build to deploy"; fi

@@ -20,9 +20,9 @@ The hash Lean Verify compares is the SHA-256 of the program bytes up to the last
 | Program | Size | `sha256sum` of the file | Lean Verify hash |
 | --- | --- | --- | --- |
 | `protected_transfer.so` | 7016 | `b7a9b8e9bae50b3fbe27bc9205c8a0d19e8cb1b3e925dcb9d735bdd78ab62ec9` | `4385bd7f828c76bc1ddf4c97434b7f29b73e1b89625a5609fd9fe4d20e5183ba` |
-| `protected_transfer_token.so` | 11512 | `eb5ad11f166eaf53edcd68101ebaa5497ffa2b626d1466ac798f6a4210705913` | `bf3daddbd3d8e1ca24b2c033fc654ccbd2be90f31f275e9de983bb1aeca2061d` |
+| `protected_transfer_token.so` | 11992 | `c30d809b62751596af0f6d14da1e62808504821e047de62c33e44007b3c1f57f` | `1547ab0b8a06061bcd9078943bfa278b91c0667855508ad6e7011cebd4401b61` |
 
-Devnet runs these two builds since the upgrade of 5 December 2026. `scripts/lean-verify-devnet.sh check`, run that day at 17:17 UTC, printed the Lean Verify hash above as both "built here" and "on chain" for each program.
+Devnet runs the SOL build since the upgrade of 5 December 2026. The token row is the build of 12 December 2026 (create by a delegate, op 4); it is **not on devnet yet**, so `check` and `fallback` report a difference for the token program until the upgrade. The token build on devnet since 5 December 2026 is 11512 bytes, `sha256sum` `eb5ad11f166eaf53edcd68101ebaa5497ffa2b626d1466ac798f6a4210705913`, Lean Verify hash `bf3daddbd3d8e1ca24b2c033fc654ccbd2be90f31f275e9de983bb1aeca2061d`. `scripts/lean-verify-devnet.sh check`, run that day at 17:17 UTC, printed the Lean Verify hash of the builds then recorded as both "built here" and "on chain" for each program.
 
 ## Commands
 
