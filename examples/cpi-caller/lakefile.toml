@@ -1,6 +1,6 @@
 name = "vault-caller"
 version = "0.1.0"
-defaultTargets = ["VaultCaller"]
+defaultTargets = ["VaultCaller", "TokenVaultCaller"]
 
 # The same lean-svm commit the vault programs are built with.
 [[require]]
@@ -10,3 +10,6 @@ rev = "bc9c7a14de2da65a05b34ea42e732fc3f94157cb"
 
 [[lean_lib]]
 name = "VaultCaller"
+
+[[lean_lib]]
+name = "TokenVaultCaller"

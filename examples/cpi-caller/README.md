@@ -1,6 +1,13 @@
 # Calling the vault from another program (CPI example)
 
-A minimal program that holds funds in its own escrow account and pays them out through the SOL vault with a cross-program invocation (CPI). It is an example to read and copy from. It has had no outside review and it is not deployed on any cluster.
+Two minimal programs that reach the vaults with a cross-program invocation (CPI). They are examples to read and copy from. They have had no outside review and they are not deployed on any cluster.
+
+| Program | Vault | Whose funds | Who is the vault's sender |
+| --- | --- | --- | --- |
+| [VaultCaller.lean](VaultCaller.lean) | SOL vault | Lamports the calling program holds in its own escrow PDA | The escrow PDA |
+| [TokenVaultCaller.lean](TokenVaultCaller.lean) | Token vault, create by a delegate (op 4) | Tokens in a user's own token account, inside an amount the user approved | The user |
+
+The first part of this page is about the SOL example. The token example has [its own section](#token-vault-create-by-a-delegate-through-cpi) below.
 
 ## What it shows
 
@@ -62,8 +69,75 @@ VAULT_SO=<path to protected_transfer.so> CALLER_SO=build/vault_caller.so npm tes
 
 Build `protected_transfer.so` from [program/](../../program/) as the main README describes.
 
-## Limits of the example
+## Token vault: create by a delegate through CPI
 
-- It covers the SOL vault. The token vault follows the same idea with token accounts owned by the PDA.
-- One escrow per authority, no spending rules, no record keeping.
-- The example program is outside the Lean proofs. The proofs cover the vault's payout rules at model level.
+[TokenVaultCaller.lean](TokenVaultCaller.lean) pays out a user's tokens through the token vault without holding them. It needs the token vault build with create by a delegate (op 4). Devnet runs the earlier token build until the program is upgraded there, so this example runs in LiteSVM for now.
+
+### How it works
+
+1. The user keeps the tokens in a token account of their own and approves a PDA of the calling program as its SPL delegate, for a limited amount (SPL Token `Approve`). The PDA is `PDA(["DLGT", operator], example program)`.
+2. The operator wallet calls the example program. The program calls the token vault's create by a delegate with the PDA as the signing authority, through `invoke_signed`.
+3. The SPL Token program moves the tokens from the user's account into the vault. It checks the delegation and lowers what is left of the approved amount.
+4. The vault records the user as its sender. The PDA is not stored in the vault.
+
+| Step | Who starts it | How |
+| --- | --- | --- |
+| Approve an amount | the user | SPL Token `Approve` with the PDA as the delegate. One signature. |
+| Create a vault | the operator wallet, through the example program | CPI with the PDA as signer. The PDA pays the state rent. |
+| Cancel before the release time | the user | A direct call to the token vault with the user's wallet signature. The tokens return to a token account of the user, and the rent of both vault accounts goes to the user. |
+| Release after the release time | anyone | A direct call to the token vault. The recipient gets the tokens, the user gets the rent of both accounts. |
+| Reclaim 7 days after the release time | the user | A direct call, as for cancel. |
+| End the program's access | the user | SPL Token `Revoke`. One signature. |
+
+So the example program has one instruction. Cancel and reclaim belong to the user's wallet, and the calling program has no part in them.
+
+### What limits the calling program
+
+On chain, the calling program is limited by three things: the approved amount, the user's cancel window on every vault it creates, and `Revoke`. Inside the approved amount the calling program's own rules choose the recipient, the amount and the delay. In this example the rule is the operator's signature and nothing else. A real program puts its own conditions in front of the CPI.
+
+### Conditions for the delegate PDA
+
+- It is the same kind of plain PDA as the SOL escrow: owned by the System Program, zero bytes of data. The token vault takes the state rent from the account that signs create.
+- It needs lamports for that rent, and after paying it holds either zero lamports or at least the rent-exempt minimum of an empty account.
+- The state rent does not come back to the PDA. It goes to the user when the vault closes. A program that wants it back has to charge for it in its own rules.
+- The vault token account exists before the CPI. The tests create it as the associated token account of the state PDA, in the same transaction, paid by the fee payer.
+
+### Instruction layout
+
+| Operation | Data | Accounts |
+| --- | --- | --- |
+| CreateDelegated | `[0, delegate bump, 6 bytes of padding, 32 bytes of token vault create data]` | operator (signer), delegate PDA (writable), owner, state (writable), recipient, mint, owner's token account (writable), vault token account (writable), System Program, SPL Token program, token vault program |
+
+The 32 bytes are the token vault's own layout for op 4: tag 4, nonce, state bump, amount, delay in seconds, rent. The state is `PDA([nonce, owner], token vault program)`: the owner's address seeds it, whoever signs.
+
+The example checks that the callee is the token vault program at its published address and that the inner tag is 4 before it lends the PDA's signature.
+
+### What was run
+
+Six tests in [test/cpi-token.test.mjs](test/cpi-token.test.mjs) run the example program and the token vault build with op 4 (`protected_transfer_token.so`, sha256 `c30d809b62751596af0f6d14da1e62808504821e047de62c33e44007b3c1f57f`) in LiteSVM, with the SPL Token and Associated Token Account programs that LiteSVM bundles. `Approve` and `Revoke` are the real SPL Token instructions.
+
+| Test | Result |
+| --- | --- |
+| Create through CPI moves the tokens out of the user's account, lowers the approved amount and stores the user as the sender; the PDA pays the state rent and the user pays nothing | pass |
+| The user cancels directly and gets the tokens and both rents; a cancel that names the PDA as the sender is refused; a cancel does not raise the approved amount again | pass |
+| Early release is refused; after the window a cancel is refused and a direct release by a third party pays the recipient | pass |
+| Above the approved amount, with it used up, and after `Revoke` the create is refused and nothing moves | pass |
+| Refused without the operator's signature, for another operator's PDA, and for another operator that names the approved PDA | pass |
+| Refused for another callee, for an inner instruction other than op 4, and for a PDA without lamports | pass |
+
+Compute units measured in that run: vault token account plus create through CPI in one transaction 22,322; direct cancel by the user 3,161; direct release 3,129.
+
+Not run: a validator, and any devnet transaction. Signature verification is off in LiteSVM; the PDA's signature comes from the runtime's own seed check in both harnesses.
+
+```
+lake build
+lake exe lean-svm build TokenVaultCaller TokenVaultCaller.entrypoint -o build/token_vault_caller.so
+npm install
+TOKEN_VAULT_SO=<path to protected_transfer_token.so> TOKEN_CALLER_SO=build/token_vault_caller.so npm run test:token
+```
+
+## Limits of the examples
+
+- One escrow per authority and one delegate per operator, no spending rules, no record keeping.
+- The token example has no path for tokens the calling program holds itself. For that, give the token account to a PDA and use the token vault's own create (op 0) with that PDA as the sender; it needs the same two conditions as the SOL escrow, since the sender pays the state rent. That path is not built or tested here.
+- The example programs are outside the Lean proofs. The proofs cover the vault's payout rules at model level.
