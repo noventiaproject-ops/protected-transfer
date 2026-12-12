@@ -6,9 +6,10 @@
  * bundled with LiteSVM. Signature verification is off, every address is a fixed test address (repeated bytes,
  * nobody holds a key). Approve and Revoke are the real SPL Token instructions.
  *
- * The last test is an upgrade rehearsal: vaults created by the build that runs on devnet since 5 December 2026
- * are closed by this build. It needs that earlier .so at program/build/deployed/protected_transfer_token.so
- * (or at DEPLOYED_TOKEN_SO) and checks its SHA-256 against the value recorded in docs/lean-verify.md.
+ * Test 9 is an upgrade rehearsal: vaults created by the build that runs on devnet since 5 December 2026
+ * are closed by this build. Test 10 is the way back: vaults created by this build are closed by that earlier
+ * build. Both need that earlier .so at program/build/deployed/protected_transfer_token.so
+ * (or at DEPLOYED_TOKEN_SO) and check its SHA-256 against the value recorded in docs/lean-verify.md.
  */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -394,4 +395,93 @@ test("9. upgrade rehearsal: vaults created by the build on devnet are cancelled,
   const v = await delegated(svm, 54);
   assert.ok(v.ok, v.err);
   assert.equal((await fetchTokenVault(rpcOf(svm), PROGRAM, v.state))?.sender, OWNER);
+});
+
+test("10. rollback rehearsal: vaults created by this build, by op 0 and by op 4, are cancelled, released and reclaimed by the build on devnet", async () => {
+  if (!existsSync(DEPLOYED_SO)) throw new Error(`${String(DEPLOYED_SO)} missing: this test needs the token program file that devnet runs (docs/lean-verify.md)`);
+  const oldBytes = readFileSync(DEPLOYED_SO);
+  assert.equal(createHash("sha256").update(oldBytes).digest("hex"), DEPLOYED_SHA256, "the earlier build is the one recorded in docs/lean-verify.md");
+  const svm = await env();
+  allow(svm, 90n * UNIT);
+  const rent = await getTokenStateRent(rpcOf(svm));
+  // three vaults by the owner's own create (op 0) and three by the delegate (op 4), all under this build
+  const own: { state: Address; vta: Address }[] = [];
+  for (const nonce of [60, 61, 62]) {
+    const vix = await getCreateVaultTokenAccountInstruction({ programId: PROGRAM, payer: OWNER, sender: OWNER, nonce, mint: MINT });
+    const ix = await getTokenCreateInstruction({ programId: PROGRAM, sender: OWNER, recipient: RECIPIENT, mint: MINT, senderTokenAccount: ownerAta, nonce, amount: UNIT, delaySeconds: WINDOW, rentLamports: rent });
+    const r = send(svm, OWNER, [vix, ix]);
+    assert.ok(r.ok, r.err);
+    own.push({ state: ix.state, vta: ix.vaultTokenAccount });
+  }
+  const del: { state: Address; vta: Address }[] = [];
+  for (const nonce of [63, 64, 65]) {
+    const v = await delegated(svm, nonce);
+    assert.ok(v.ok, v.err);
+    del.push({ state: v.state, vta: v.vta });
+  }
+  const all = [...own, ...del];
+  const before = await Promise.all(all.map((m) => fetchTokenVault(rpcOf(svm), PROGRAM, m.state)));
+  assert.deepEqual(before.map((s) => s?.sender), all.map(() => OWNER));
+  assert.equal(tbal(svm, PAYOUT_TA), START - 3n * AMOUNT);
+  assert.equal(tbal(svm, ownerAta), 4n * UNIT);
+  assert.deepEqual(delegation(svm, PAYOUT_TA), { delegate: AGENT, amount: 90n * UNIT - 3n * AMOUNT });
+
+  // the rollback: the same program address runs the earlier file again
+  svm.addProgram(PROGRAM, oldBytes);
+  const after = await Promise.all(all.map((m) => fetchTokenVault(rpcOf(svm), PROGRAM, m.state)));
+  assert.deepEqual(after, before, "the stored vaults read the same after the rollback");
+
+  // what stops: create by a delegate. Nothing moves and the allowance stays as it was.
+  const no4 = await delegated(svm, 66);
+  assert.match(no4.err, /InvalidInstructionData/, "the earlier build has no op 4");
+  assert.equal(tbal(svm, PAYOUT_TA), START - 3n * AMOUNT);
+  assert.deepEqual(delegation(svm, PAYOUT_TA), { delegate: AGENT, amount: 90n * UNIT - 3n * AMOUNT });
+
+  // a vault made by op 4 is still the owner's under the earlier build: the delegate cannot cancel it
+  const asAgent = send(svm, AGENT, [getTokenCancelInstruction({ ...settleBase(del[0]), sender: AGENT, senderTokenAccount: PAYOUT_TA })]);
+  assert.match(asAgent.err, /InvalidArgument/);
+  const toAgent = send(svm, AGENT, [getTokenCancelInstruction({ ...settleBase(del[0]), sender: AGENT, senderTokenAccount: AGENT_TA })]);
+  assert.match(toAgent.err, /InvalidAccountData/);
+
+  // cancel inside the window: one vault of each kind. The owner gets the tokens and both rents of each vault.
+  let ownerLam = lam(svm, OWNER);
+  for (const [v, ta] of [[own[0], ownerAta], [del[0], PAYOUT_TA]] as const) {
+    const back = lam(svm, v.state) + lam(svm, v.vta);
+    const r = send(svm, STRANGER, [getTokenCancelInstruction({ ...settleBase(v), sender: OWNER, senderTokenAccount: ta })]);
+    assert.ok(r.ok, `cancel by the earlier build: ${r.err}`);
+    assert.equal(lam(svm, OWNER), ownerLam + back, "state rent and token account rent go to the owner");
+    ownerLam = lam(svm, OWNER);
+  }
+  assert.equal(tbal(svm, ownerAta), 5n * UNIT);
+  assert.equal(tbal(svm, PAYOUT_TA), START - 2n * AMOUNT);
+  assert.deepEqual(delegation(svm, PAYOUT_TA), { delegate: AGENT, amount: 90n * UNIT - 3n * AMOUNT }, "a cancel does not give allowance back, under either build");
+
+  // release after the window: one vault of each kind
+  warp(svm, WINDOW);
+  for (const v of [own[1], del[1]]) {
+    const back = lam(svm, v.state) + lam(svm, v.vta);
+    const r = send(svm, STRANGER, [getTokenReleaseInstruction({ ...settleBase(v), recipientTokenAccount: recipientTa, sender: OWNER })]);
+    assert.ok(r.ok, `release by the earlier build: ${r.err}`);
+    assert.equal(lam(svm, OWNER), ownerLam + back);
+    ownerLam = lam(svm, OWNER);
+  }
+  assert.equal(tbal(svm, recipientTa), UNIT + AMOUNT);
+
+  // reclaim after releaseAt + 7 days: one vault of each kind
+  warp(svm, RECLAIM_DELAY_SECONDS);
+  for (const [v, ta] of [[own[2], ownerAta], [del[2], PAYOUT_TA]] as const) {
+    const r = send(svm, STRANGER, [getTokenReclaimInstruction({ ...settleBase(v), sender: OWNER, senderTokenAccount: ta })]);
+    assert.ok(r.ok, `reclaim by the earlier build: ${r.err}`);
+  }
+  assert.equal(tbal(svm, ownerAta), 6n * UNIT);
+  assert.equal(tbal(svm, PAYOUT_TA), START - AMOUNT);
+  for (const m of all) assert.ok(gone(svm, m.state) && gone(svm, m.vta), "every vault of this build is closed by the earlier build");
+
+  // what keeps working after the rollback: the owner's own create (op 0), and the owner's Revoke
+  const vix = await getCreateVaultTokenAccountInstruction({ programId: PROGRAM, payer: OWNER, sender: OWNER, nonce: 63, mint: MINT });
+  const ix = await getTokenCreateInstruction({ programId: PROGRAM, sender: OWNER, recipient: RECIPIENT, mint: MINT, senderTokenAccount: PAYOUT_TA, nonce: 63, amount: UNIT, delaySeconds: WINDOW, rentLamports: rent });
+  const again = send(svm, OWNER, [vix, ix]);
+  assert.ok(again.ok, `op 0 with a nonce that an op 4 vault used before: ${again.err}`);
+  assert.ok(send(svm, OWNER, [revoke(PAYOUT_TA, OWNER)]).ok, "revoke");
+  assert.deepEqual(delegation(svm, PAYOUT_TA), { delegate: null, amount: 0n });
 });

@@ -26,7 +26,7 @@ Scope, as of this commit:
 | `program/tests/src/bin/payout_diff.rs`, `program/tests/lean/PayoutDiff.lean`, `program/tests/lean/PayoutDiffEdges.lean`, `scripts/test-payout-diff.sh` | Differential test of `payoutStep`: Lean definition vs both product `.so` files (§4.5) |
 | `client/src/sol/index.ts`, `client/test/sol-client.test.ts` | TS client and its tests against the SOL `.so` |
 | `client/src/token/index.ts`, `client/test/token-client.test.ts` | TS token client (create / cancel / release / reclaim builders, PDA and state helpers) and its tests against the token `.so` |
-| `client/test/token-delegated.test.ts` | Tests of op 4 against the token `.so`, including an upgrade rehearsal from the build on devnet (§4.3) |
+| `client/test/token-delegated.test.ts` | Tests of op 4 against the token `.so`, including an upgrade rehearsal from the build on devnet and a rollback rehearsal back to it (§4.3) |
 | `examples/demo-agent/` | Off-chain example agent that uses the token client. **Not on chain** and not part of what is reviewed here; see its README |
 | `scripts/deploy-devnet.sh` | Devnet deploy + deployed-bytes check (§6), locked to the three ids. **Not run** for a deploy. |
 
@@ -369,7 +369,7 @@ Consequences, all from the stored sender being the owner:
 - What the delegate **can** do while the delegation holds: create vaults up to the delegated amount, to recipients of its choice. The delegated amount is the limit the chain enforces. The owner can cancel each vault before `releaseAt`.
 - If the authority is the owner itself, op 4 behaves as op 0 with one more account, as long as the two accounts are different keys (the same key twice is a duplicate slot and is rejected).
 
-Ops 1 to 3, the 168-byte state layout and the PDA seeds of existing vaults are unchanged: a vault created by the earlier token build is closed by this build (upgrade rehearsal, §4.3).
+Ops 1 to 3, the 168-byte state layout and the PDA seeds of existing vaults are unchanged: a vault created by the earlier token build is closed by this build (upgrade rehearsal, §4.3), and a vault created by this build, by op 0 or by op 4, is closed by the earlier build (rollback rehearsal, §4.3).
 
 ---
 
@@ -528,7 +528,7 @@ Both files load the program at its declared devnet id (read from `config/devnet-
 
 `client/test/token-client.test.ts` (9 tests, real `protected_transfer_token.so` with the SPL Token and ATA programs bundled in npm `litesvm`): create through `prepareTokenCreate` (PDA, bump, state layout and `fetchTokenVault` match `Token.lean`); cancel before the timer; release by a third party after the timer (early and second release rejected); cancel at the timer rejected, reclaim rejected before `releaseAt + 7 days` and for a non-sender, accepted after; wrong mint; Token-2022 (client and on chain ⇒ `IncorrectProgramId`); recipient == sender; too few accounts for all four instructions ⇒ `NotEnoughAccountKeys`.
 
-`client/test/token-delegated.test.ts` (9 tests, the token build of 12 December 2026; the delegation is made with the real SPL `Approve` and ended with the real `Revoke`):
+`client/test/token-delegated.test.ts` (10 tests, the token build of 12 December 2026; the delegation is made with the real SPL `Approve` and ended with the real `Revoke`):
 
 1. Create by a delegate: tokens leave the owner's payout account, the stored sender is the owner, the delegated amount shrinks by the amount.
 2. Cancel: the owner cancels inside the window and gets the tokens and both rents; a cancel signed by the delegate is rejected.
@@ -539,6 +539,7 @@ Both files load the program at its declared devnet id (read from `config/devnet-
 7. The payout account is a separate token account of the owner (a plain token account beside the associated one); the main account is untouched, and the owner chooses where a refund lands.
 8. Op 0 next to op 4: a sender-signed create still works and both kinds of vault settle side by side.
 9. **Upgrade rehearsal:** three vaults are created by the token build that runs on devnet (`eb5ad11f…5913`, the test checks the hash of the file it loads), the program at the same id is replaced with this build, and the three vaults are closed by cancel, release and reclaim. It needs a copy of the devnet build at `program/build/deployed/protected_transfer_token.so` (or `DEPLOYED_TOKEN_SO`); the file is not in git.
+10. **Rollback rehearsal:** the other direction. This build creates three vaults by op 0 and three by op 4, then the program at the same id is replaced with the build that runs on devnet (`eb5ad11f…5913`). That build reads the six states unchanged and closes all six: cancel, release and reclaim, one vault of each kind per instruction. A vault made by op 4 stays the owner's under the earlier build: the delegate's cancel is refused, the refund goes to the owner's token account, and the rent of both accounts goes to the owner. What stops after a rollback is op 4 itself: the earlier build answers `InvalidInstructionData`, nothing moves and the delegated amount is untouched. Op 0 keeps working, also with a nonce that an op 4 vault used before, and the owner's `Revoke` is unaffected (it is an SPL Token instruction).
 
 Run on 12 December 2026 with this build: 9/9. In LiteSVM, replacing a program is `addProgram` at the same address. That shows the new code reads old state; it is not a run of the upgradeable loader (§5 item 11).
 
@@ -650,7 +651,8 @@ Run: `./scripts/test-payout-diff.sh` (optional args `[seed] [random SOL cases] [
    - Inside the delegated amount the delegate chooses the recipient, the amount and the delay. The chain enforces the amount limit and the owner's cancel window; any other limit (per recipient, per day) is off-chain policy of the agent.
    - The delegate pays the state rent and does not get it back; it goes to the owner when the vault closes. Tested.
    - Untested for op 4: a frozen owner token account, non-canonical bumps, and a rent argument below the minimum (the same gaps as op 0).
-   - The upgrade rehearsal replaces the program in LiteSVM. The devnet upgrade itself has not been run, and this build has had no devnet transaction.
+   - After a rollback a client that sends op 4 gets `InvalidInstructionData` until the program is upgraded again; the SPL delegation stays in place, so the delegate can still move tokens with a plain SPL transfer inside the delegated amount.
+   - The upgrade rehearsal and the rollback rehearsal replace the program in LiteSVM. Neither the devnet upgrade nor a rollback on devnet has been run, and this build has had no devnet transaction.
 16. **Not audited.**
 
 Fixed in earlier rounds: token cancel now needs 6 accounts (was 5); `requireNonDup` on every slot (the old "duplicate-slot handling" gap); token create rejects recipient == sender. Fixed this round: the SOL minimum amount is enforced on chain (`minAmount`, §4.4), closing the client-only gap; the LiteSVM rent value is corrected (650,240).
