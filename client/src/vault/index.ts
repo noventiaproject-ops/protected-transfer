@@ -115,12 +115,37 @@ export class VaultError extends Error {
   }
 }
 
+/** The instruction error codes of @solana/kit (`context.__code` of a SolanaError) for the errors the vault programs return. */
+const KIT_CODES: Readonly<Record<number, Exclude<VaultErrorCode, "AmountBelowMinimum">>> = {
+  4615002: "InvalidArgument", 4615003: "InvalidInstructionData", 4615004: "InvalidAccountData", 4615006: "InsufficientFunds",
+  4615007: "IncorrectProgramId", 4615008: "MissingRequiredSignature", 4615010: "UninitializedAccount", 4615020: "NotEnoughAccountKeys",
+  4615048: "ArithmeticOverflow", 4615049: "UnsupportedSysvar", 4615050: "IllegalOwner",
+};
+const KIT_CUSTOM = 4615026;
+const KIT_INSTRUCTION_ERRORS = [4615000, 4615054] as const;
+
+/**
+ * A SolanaError of @solana/kit, alone or as the `cause` of a failed send or simulation, carries the instruction
+ * error as a number in `context.__code` with the instruction in `context.index`. This writes it in the usual
+ * form, `InstructionError(0, IllegalOwner)` or `InstructionError(0, Custom(1))`, so one reader serves every source.
+ */
+function kitInstructionError(x: object): string | null {
+  const ctx = (x as { context?: { __code?: unknown; index?: unknown; code?: unknown } }).context;
+  const n = ctx?.__code;
+  if (typeof n !== "number" || n < KIT_INSTRUCTION_ERRORS[0] || n > KIT_INSTRUCTION_ERRORS[1]) return null;
+  const index = typeof ctx?.index === "number" ? ctx.index : 0;
+  const what = n === KIT_CUSTOM ? `Custom(${Number(ctx?.code)})` : KIT_CODES[n] ?? "Other";
+  return `InstructionError(${index}, ${what})`;
+}
+
 function text(e: unknown): string {
   if (typeof e === "string") return e;
   const parts: string[] = [];
   const seen = new Set<unknown>();
   for (let x: unknown = e; x && typeof x === "object" && !seen.has(x); x = (x as { cause?: unknown }).cause) {
     seen.add(x);
+    const kit = kitInstructionError(x);
+    if (kit) parts.unshift(kit);
     if (x instanceof Error) parts.push(x.message);
     try {
       parts.push(JSON.stringify(x, (_k, v) => (typeof v === "bigint" ? v.toString() : v)));
@@ -138,7 +163,8 @@ export const errorText: (e: unknown) => string = text;
  * Read a vault program error out of a failed transaction. Accepts what the usual sources give:
  * the `err` value of an RPC answer (`{ InstructionError: [0, "InvalidArgument"] }`,
  * `{ InstructionError: [0, { Custom: 1 }] }`), a thrown Error that carries such a value or its text,
- * or plain text such as `InstructionError(0, InvalidArgument)`.
+ * plain text such as `InstructionError(0, InvalidArgument)`, or a SolanaError of @solana/kit, as thrown by
+ * `sendTransaction(...).send()` when the preflight simulation fails (the instruction error is its `cause`).
  * Returns null when no instruction error of the vault programs is found, so the caller keeps its own error.
  * Pass the operation you sent to get a message that says what it means for that operation.
  */

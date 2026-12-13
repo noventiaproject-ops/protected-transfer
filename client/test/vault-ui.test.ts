@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
-  appendTransactionMessageInstructions, compileTransaction, createTransactionMessage, getAddressDecoder, getAddressEncoder, getBase58Decoder, lamports, pipe,
+  appendTransactionMessageInstructions, compileTransaction, createTransactionMessage, getAddressDecoder, getAddressEncoder, getBase58Decoder, getSolanaErrorFromJsonRpcError, getSolanaErrorFromTransactionError, lamports, pipe,
   setTransactionMessageFeePayer, setTransactionMessageLifetimeUsingBlockhash, type Address, type Instruction, type Rpc, type SolanaRpcApi,
 } from "@solana/kit";
 import { Clock, FailedTransactionMetadata, LiteSVM } from "litesvm";
@@ -19,7 +19,7 @@ import { RECLAIM_DELAY_SECONDS, SYSTEM_PROGRAM_ADDRESS } from "../src/sol/index.
 import { TOKEN_2022_PROGRAM_ADDRESS, TOKEN_PROGRAM_ADDRESS, findAssociatedTokenAddress } from "../src/token/index.ts";
 import {
   DEVNET_PROGRAMS, VAULT_ERROR_TEXT, VAULT_ERROR_TEXT_BY_OPERATION, VAULT_UI_STATES, allVaultErrorTexts, explainVaultError, getClusterTime, getVaultStatus,
-  listVaultsByRecipient, listVaultsBySender, liveVaultState, previewCreateCost, solVault, tokenVault, type RpcTransaction, type VaultListRpc, type VaultStatusRpc,
+  listVaultsByRecipient, listVaultsBySender, liveVaultState, parseVaultError, previewCreateCost, solVault, tokenVault, type RpcTransaction, type VaultListRpc, type VaultStatusRpc,
 } from "../src/vault/index.ts";
 
 const SOL_SO = new URL("../../program/build/protected_transfer.so", import.meta.url);
@@ -289,4 +289,24 @@ test("error texts: the RPC shapes are read, other failures give null, and every 
     }
     assert.ok(t.title.length <= 40, `${t.code}: title fits a heading`);
   }
+});
+
+test("error texts: a SolanaError of @solana/kit is read, alone and as the cause of a failed preflight simulation", () => {
+  const preflight = (err: unknown, logs: string[] = []) => getSolanaErrorFromJsonRpcError({ code: -32002, message: "Transaction simulation failed", data: { err, logs } } as never);
+  const owner = preflight({ InstructionError: [0, "IllegalOwner"] }, ["Program log: x"]);
+  assert.equal(/InstructionError/.test(owner.message), false, "the thrown message does not name the instruction error");
+  assert.deepEqual([parseVaultError(owner, "cancel")?.code, parseVaultError(owner)?.instructionIndex], ["IllegalOwner", 0]);
+  assert.equal(explainVaultError(owner, { operation: "cancel", kind: "sol" })?.code, "IllegalOwner");
+  assert.equal(explainVaultError(getSolanaErrorFromTransactionError({ InstructionError: [2, "InvalidArgument"] }), { operation: "release" })?.code, "InvalidArgument");
+  assert.equal(parseVaultError(getSolanaErrorFromTransactionError({ InstructionError: [2, "InvalidArgument"] }))?.instructionIndex, 2);
+  assert.equal(explainVaultError(preflight({ InstructionError: [0, "MissingRequiredSignature"] }), { operation: "cancel" })?.code, "MissingRequiredSignature");
+  assert.equal(explainVaultError(preflight({ InstructionError: [1, { Custom: 1 }] }), { operation: "create", kind: "sol" })?.code, "AmountBelowMinimum");
+  assert.equal(explainVaultError(preflight({ InstructionError: [1, { Custom: 1 }] }), { operation: "create", kind: "token" })?.code, "TokenInsufficientFunds");
+  assert.equal(explainVaultError(preflight({ InstructionError: [0, { Custom: 1 }] }, ["Transfer: insufficient lamports 5, need 9"]), { operation: "create", kind: "sol" })?.code, "InsufficientLamports");
+  assert.equal(explainVaultError(preflight({ InstructionError: [0, { Custom: 0 }] }), { operation: "create" })?.code, "VaultAlreadyExists");
+  assert.equal(explainVaultError(preflight({ InstructionError: [0, { Custom: 17 }] }), { kind: "token" })?.code, "TokenAccountFrozen");
+  // an instruction error the vault programs do not return, and a failure that is no instruction error
+  assert.equal(explainVaultError(preflight({ InstructionError: [0, "ComputationalBudgetExceeded"] })), null);
+  assert.equal(parseVaultError(preflight({ InstructionError: [0, { Custom: 6 }] })), null);
+  assert.equal(explainVaultError(preflight("BlockhashNotFound")), null);
 });
