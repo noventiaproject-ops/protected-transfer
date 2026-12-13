@@ -34,12 +34,12 @@ import { CHECK_PRICING_NOTE, DemoAgent, fileVaultStore, memoryVaultStore } from 
 import { KitDevnetChain } from "../../demo-agent/src/chain.ts";
 import { consoleSink, DecisionLog } from "../../demo-agent/src/log.ts";
 import { makeLookalikeChecker } from "../../demo-agent/src/lookalike.ts";
-import { HttpNoventiaClient, type CheckOutcome, type NoventiaCheckClient } from "../../demo-agent/src/noventia.ts";
+import { DOCUMENTED_BASE, HttpNoventiaClient, type CheckOutcome, type NoventiaCheckClient } from "../../demo-agent/src/noventia.ts";
 import { getTransferCheckedInstruction } from "../../demo-agent/src/spl.ts";
 import { fileLedger, memoryLedger, ScheduledPayouts, type Plan } from "../src/scheduler.ts";
 
 const RPC = process.env.DEVNET_RPC ?? "https://api.devnet.solana.com";
-const CHECK_BASE = process.env.NOVENTIA_API_BASE ?? "https://engine-production-220d.up.railway.app/v1/public"; // the staging core
+const CHECK_BASE = process.env.NOVENTIA_API_BASE ?? DOCUMENTED_BASE; // override with NOVENTIA_API_BASE
 const PROGRAM = "8F9a5e1k4VsgUtiT43ZbdrvrRL3Rb8ptumqmqE2aomVo" as Address; // token vault, devnet
 const MINT = "4bQz3hvP87hCc7KakcsFQWihuAGuciBJnaQTPRTEG8E4" as Address; // devnet test mint of 7 December 2026, 6 decimals
 const USDC_MAINNET = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" as Address; // named in the check request for pricing
