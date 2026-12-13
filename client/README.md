@@ -49,6 +49,76 @@ Tests: `test/vault-client.test.ts`, 8 tests against both compiled programs in Li
 
 The full protocol is in [docs/vault-protocol.md](../docs/vault-protocol.md). The lower-level builders this module uses are in `src/sol` and `src/token` (sections 2 and 3).
 
+### Helpers for a vault screen (`src/vault/ui.ts`)
+
+Read-only helpers for an interface, exported from `src/vault/index.ts` next to the rest. They build no transaction and hold no key.
+
+| Function | What it gives |
+| --- | --- |
+| `getVaultStatus(rpc, vault, options?)` | One `VaultStatus` for a live or a closed vault, or `null` |
+| `listVaultsBySender(rpc, wallet, options?)` | `VaultStatus[]`: the live vaults a wallet created |
+| `listVaultsByRecipient(rpc, wallet, options?)` | `VaultStatus[]`: the live vaults that pay a wallet |
+| `previewCreateCost(rpc, { kind, amount })` | `CreateCostPreview`: rent, network fee and what leaves the wallet, before anything is signed |
+| `explainVaultError(error, { operation, kind })` | `VaultErrorText` (`code`, `title`, `message`, `nextStep`, `retryLater`) or `null` |
+| `getClusterTime(rpc)` | The cluster's clock in unix seconds, the value the programs compare against |
+
+```ts
+import { getVaultStatus, listVaultsBySender, previewCreateCost, explainVaultError } from "./src/vault/index.ts";
+
+const cost = await previewCreateCost(rpc, { kind: "sol", amount: 10_000_000n });
+// { lamportsOut: 10_581_800n, rent: { total: 576_800n, ... }, networkFee: 5000n, protocolFee: 0n, lamportsBackOnClose: 576_800n, ... } on devnet
+const status = await getVaultStatus(rpc, vault);     // { state: "held", secondsUntilRelease: 212n, can: { cancel: true, ... }, ... }
+const mine = await listVaultsBySender(rpc, wallet);  // live vaults, earliest release first
+try { await sendTx(cancelInstructions); }
+catch (e) { const t = explainVaultError(e, { operation: "cancel", kind: "sol" }); show(t?.title, t?.message, t?.nextStep); }
+```
+
+**States.** A vault screen has seven states. `check` and `choose` come before a vault exists and belong to the interface. The other five are what `VaultStatus.state` returns:
+
+| State | Meaning | Read from |
+| --- | --- | --- |
+| `held` | The vault is live and the cancel window is open | the vault account and the cluster clock |
+| `ready_to_release` | The release time has passed; anyone can release | the vault account and the cluster clock |
+| `reclaimable` | 7 days after the release time nobody has released; the sender can reclaim, and release still works | the vault account and the cluster clock |
+| `cancelled` | Closed, everything went back to the sender. `closed.by` is `cancel` or `reclaim` | the transactions of the vault's address |
+| `released` | Closed, the recipient was paid | the transactions of the vault's address |
+
+**`VaultStatus`.** Amounts and times are `bigint`. Times are unix seconds.
+
+```ts
+{
+  kind: "sol" | "token",
+  vault: Address,              // SOL vault: the vault account; token vault: the state account
+  state: "held" | "cancelled" | "ready_to_release" | "released" | "reclaimable",
+  live: boolean,               // true while the account exists
+  now: bigint,                 // cluster time the status was computed with
+  sender: Address | null, recipient: Address | null,
+  amount: bigint | null,       // lamports, or base units of mint
+  mint: Address | null,        // token vault
+  decimals: number | null,     // token vault, while live
+  releaseAt: bigint | null, reclaimAt: bigint | null,                   // null once closed
+  secondsUntilRelease: bigint | null, secondsUntilReclaim: bigint | null, // 0 once passed; null once closed
+  can: { cancel: boolean, release: boolean, reclaim: boolean },       // cancel and reclaim also need the sender's signature
+  closed: { by: "cancel" | "release" | "reclaim", at: bigint | null, signature: string } | null,
+  created: { at: bigint | null, signature: string } | null,          // closed vaults, when the create was among the transactions read
+}
+```
+
+- A live vault costs two RPC reads: the account and the clock sysvar. Pass `nowUnix` to skip the clock.
+- A closed vault has no account. Its end is read from the latest transactions of its address: one `getSignaturesForAddress` and one `getTransaction` per transaction, 10 at most by default (`maxTransactions`). When the create is outside that read, `amount` and `created` are `null`.
+- An address can be used again after a close (same sender and nonce). The status is that of the latest vault at the address.
+- `null` means: no live vault at the address, and no close among the transactions read. An RPC node that has dropped old transactions answers like this for an old closed vault.
+- The two lists make one `getProgramAccounts` call per program, filtered on the sender or the recipient field. They return live vaults. A closed vault is gone from the list; keep the addresses of the vaults your interface created and ask `getVaultStatus` for each to show how they ended.
+- `options.programs` takes other program ids; the default is the devnet deployment.
+
+**Cost of a create.** `previewCreateCost` reads the rent from the cluster and returns `rent.vaultAccount`, `rent.vaultTokenAccount` (token vault), `rent.total`, `networkFee` (5,000 lamports per signature, no priority fee), `protocolFee` (the programs charge nothing, so it is `0n`), `lamportsOut`, `tokensOut`, `lamportsBackOnClose` (the rent returns to the sender when the vault closes, however it closes), `netCostLamports` and `amountAccepted` (`false` for a SOL amount under 0.001 SOL). A token release into a wallet without a token account for the mint also needs the rent of that account, paid by whoever sends the release; it is outside the preview.
+
+**Error texts.** `VAULT_ERROR_TEXT` has one entry per code, `VAULT_ERROR_TEXT_BY_OPERATION` has narrower ones where the operation says what the code means (a refused cancel after the release time reads "Cancel window is over"). The codes are the twelve of `VaultErrorCode` plus five that the System Program and the SPL Token program answer inside a vault instruction: `InsufficientLamports`, `TokenInsufficientFunds`, `TokenOwnerMismatch`, `TokenAccountFrozen`, `VaultAlreadyExists`. `Custom(1)` has three meanings; pass `kind` so the token meaning is chosen for a token vault. `explainVaultError` returns `null` for failures that are not instruction errors (network, expired blockhash, a declined signature request).
+
+**What was run.** `test/vault-ui.test.ts`, 10 tests against both compiled programs in LiteSVM: every state of a SOL and of a token vault, an address used again, both lists, the cost preview against the real balance changes, and the error texts against real refusals. LiteSVM keeps no transaction history and has no `getProgramAccounts`, so the tests answer those two calls from the transactions they sent themselves.
+
+Read against devnet on 13 December 2026 with the public RPC, read-only: `getVaultStatus` on one live SOL vault, on closed SOL vaults (one released, one cancelled) and on closed token vaults (one released, one cancelled); both lists; the cost preview for both kinds. Not run on devnet yet: the state `reclaimable` and a close by reclaim (no vault on devnet has reached that point), and the error texts against a failed devnet transaction. The public devnet RPC limits request rates; reading several closed vaults in a row needs pauses or your own RPC endpoint.
+
 ## 1. Lookalike check (`src/lookalike`)
 
 Before a send, this module reads the sender's recent history from a public Solana RPC and flags a recipient

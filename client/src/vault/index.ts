@@ -131,6 +131,9 @@ function text(e: unknown): string {
   return parts.join(" ");
 }
 
+/** Everything readable in a thrown value, an RPC `err` value or log text, as one string. */
+export const errorText: (e: unknown) => string = text;
+
 /**
  * Read a vault program error out of a failed transaction. Accepts what the usual sources give:
  * the `err` value of an RPC answer (`{ InstructionError: [0, "InvalidArgument"] }`,
@@ -246,3 +249,4 @@ async function senderSide(p: { sender: AddressOrSigner; state: Address; stored: 
 }
 
 export type { VaultState, TokenVaultState, AddressOrSigner };
+export * from "./ui.ts";
