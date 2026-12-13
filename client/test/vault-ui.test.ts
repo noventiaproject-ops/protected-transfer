@@ -11,12 +11,12 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
-  appendTransactionMessageInstructions, compileTransaction, createTransactionMessage, getAddressDecoder, getAddressEncoder, getBase58Decoder, getSolanaErrorFromJsonRpcError, getSolanaErrorFromTransactionError, lamports, pipe,
+  AccountRole, appendTransactionMessageInstructions, compileTransaction, createTransactionMessage, getAddressDecoder, getAddressEncoder, getBase58Decoder, getSolanaErrorFromJsonRpcError, getSolanaErrorFromTransactionError, lamports, pipe,
   setTransactionMessageFeePayer, setTransactionMessageLifetimeUsingBlockhash, type Address, type Instruction, type Rpc, type SolanaRpcApi,
 } from "@solana/kit";
 import { Clock, FailedTransactionMetadata, LiteSVM } from "litesvm";
 import { RECLAIM_DELAY_SECONDS, SYSTEM_PROGRAM_ADDRESS } from "../src/sol/index.ts";
-import { TOKEN_2022_PROGRAM_ADDRESS, TOKEN_PROGRAM_ADDRESS, findAssociatedTokenAddress } from "../src/token/index.ts";
+import { TOKEN_2022_PROGRAM_ADDRESS, TOKEN_PROGRAM_ADDRESS, findAssociatedTokenAddress, getCreateVaultTokenAccountInstruction, getTokenCreateDelegatedInstruction, getTokenStateRent } from "../src/token/index.ts";
 import {
   DEVNET_PROGRAMS, VAULT_ERROR_TEXT, VAULT_ERROR_TEXT_BY_OPERATION, VAULT_UI_STATES, allVaultErrorTexts, explainVaultError, getClusterTime, getVaultStatus,
   listVaultsByRecipient, listVaultsBySender, liveVaultState, parseVaultError, previewCreateCost, solVault, tokenVault, type RpcTransaction, type VaultListRpc, type VaultStatusRpc,
@@ -172,6 +172,26 @@ test("token vault status: held with mint and decimals, then released; the closed
   send(w, STRANGER, (await tokenVault.release({ state: c.state, stored, createRecipientTokenAccount: STRANGER })).instructions);
   const done = (await getVaultStatus(rpc, c.state))!;
   assert.deepEqual([done.kind, done.state, done.closed?.by, done.mint, done.amount, done.sender, done.recipient, done.created?.signature], ["token", "released", "release", MINT, 25n * UNIT, SENDER, RECIPIENT, "sig1"]);
+});
+
+test("a vault created by a delegate (op 4): the status and the sender's list show the owner as the sender, live and after the close", async () => {
+  const w = await world(), rpc = rpcOf(w);
+  const AGENT = testAddr(0x66);
+  w.svm.setAccount({ address: AGENT, lamports: lamports(10n * SOL), data: new Uint8Array(), programAddress: SYSTEM_PROGRAM_ADDRESS, executable: false, space: 0n });
+  const ownerTa = await findAssociatedTokenAddress({ owner: SENDER, mint: MINT });
+  const approve = new Uint8Array(9); approve[0] = 4; new DataView(approve.buffer).setBigUint64(1, 50n * UNIT, true);
+  send(w, SENDER, [{ programAddress: TOKEN_PROGRAM_ADDRESS, data: approve, accounts: [{ address: ownerTa, role: AccountRole.WRITABLE }, { address: AGENT, role: AccountRole.READONLY }, { address: SENDER, role: AccountRole.READONLY_SIGNER }] }]);
+  const vta = await getCreateVaultTokenAccountInstruction({ programId: DEVNET_PROGRAMS.token, payer: AGENT, sender: SENDER, nonce: 5, mint: MINT });
+  const ix = await getTokenCreateDelegatedInstruction({ programId: DEVNET_PROGRAMS.token, authority: AGENT, owner: SENDER, recipient: RECIPIENT, mint: MINT, ownerTokenAccount: ownerTa, nonce: 5, amount: 20n * UNIT, delaySeconds: 120n, rentLamports: await getTokenStateRent(rpc) });
+  send(w, AGENT, [vta, ix]);
+  const held = (await getVaultStatus(rpc, ix.state))!;
+  assert.deepEqual([held.state, held.sender, held.recipient, held.amount, held.mint], ["held", SENDER, RECIPIENT, 20n * UNIT, MINT]);
+  assert.deepEqual((await listVaultsBySender(rpc, SENDER)).map((v) => v.vault), [ix.state]);
+  assert.deepEqual(await listVaultsBySender(rpc, AGENT), [], "the delegate is not the sender");
+  const stored = (await tokenVault.fetch(rpc, ix.state))!;
+  send(w, SENDER, (await tokenVault.cancel({ sender: SENDER, state: ix.state, stored })).instructions);
+  const done = (await getVaultStatus(rpc, ix.state))!;
+  assert.deepEqual([done.state, done.closed?.by, done.sender, done.recipient, done.amount, done.mint, done.created?.signature], ["cancelled", "cancel", SENDER, RECIPIENT, 20n * UNIT, MINT, "sig2"]);
 });
 
 test("an address used again: the status is that of the latest vault; a short read still finds the close", async () => {

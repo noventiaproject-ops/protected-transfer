@@ -120,6 +120,8 @@ const LAYOUT: Record<VaultKind, Record<number, { op: "create" | VaultCloseOperat
     1: { op: "cancel", sender: 0, vault: 1, mint: 2, min: 6 },
     2: { op: "release", vault: 0, mint: 1, sender: 4, min: 6 },
     3: { op: "reclaim", sender: 0, vault: 1, mint: 2, min: 6 },
+    // create by a delegate: account 0 is the signing delegate, account 1 the owner, which the vault records as its sender
+    4: { op: "create", sender: 1, vault: 2, recipient: 3, mint: 4, min: 9 },
   },
 };
 
