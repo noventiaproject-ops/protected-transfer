@@ -128,6 +128,26 @@ With it the amount is priced as USDC for the check and paid in a devnet test tok
 
 `scripts/devnet-run.ts` is one scripted devnet run that uses this option: a small payout (allow, paid directly), a 1,000 token payout to a young recipient (review, into the vault, then cancelled) and a payout above the limit (refused by the agent). Its default mode is a dry run that reads no key file and no API key and sends nothing.
 
+## Live devnet run, 13 December 2026
+
+`scripts/devnet-run.ts --send` ran once on devnet with the live recipient check of the staging API. One wallet was the agent and held the test tokens. Amount priced as USDC for the check, paid in a devnet test token.
+
+| Payout | Check answer | What the agent did | Transaction |
+| --- | --- | --- | --- |
+| small, 5 tokens | allow (`no_warnings`, `young_recipient`) | paid directly | [`392sncdb…2deu`](https://explorer.solana.com/tx/392sncdbvLemZEYJmjjRvVdTxFF4r2NXFcEF5v8dMkbArdSn5sb8pW6xkgksBfxjphyfGF4yqSKWMRAUPDQo2deu?cluster=devnet) |
+| large, 1,000 tokens | review (`young_recipient`, `large_amount`, `first_transfer`) | created a vault with a 300 s cancel window | [`NjXgvSvv…54ek`](https://explorer.solana.com/tx/NjXgvSvv1wHPLjSpKiXL93D5Q2uRDv5Vrkz2YyYer96GRi6exZt2dcUmhUKEkk24efdGb1zkkP5oDj94Aar54ek?cluster=devnet) |
+| large, cancel | | cancelled inside the window, 1,000 tokens returned | [`58kt9a1U…sLJ5`](https://explorer.solana.com/tx/58kt9a1UtjvwrmwzsHbHVABAJdMum6N1oSgWmRYv6uoEoU7C38JPFvbc1y1SC1TQqMkoeXd1kdq1wcL98ERYsLJ5?cluster=devnet) |
+| over, 2,000 tokens | not asked | refused by the limit per payout, nothing sent | |
+
+Before the payouts the script minted the test tokens the run needed ([`4tTAju1r…MbQu`](https://explorer.solana.com/tx/4tTAju1rXhBLxWXPVrL5vQrPEhVpnk5yk1w3stTXpzc5AW1Wr7bhvG7zve3vZf4W1tFMvyNJTQYdaDWiRiWvMbQu?cluster=devnet)). The run made 2 recipient checks and its 7 checks of balances and outcomes passed. All four transactions are finalized. The vault `7mCTFXLEK4akLHsszmCFAXmv4qbkky3GkgaMrD2rJsz2` is closed.
+
+What this run shows and what it leaves open:
+
+- This is version 0 of the template. The agent's wallet holds the tokens and is the sender of the vault, so the cancel was signed by the agent's key and the tokens returned to the agent's wallet. An owner who wants the funds back depends on the process that holds that key.
+- Version 1 changes this with create by a delegate (op 4 of the token vault program): the tokens stay in an account of the owner, the agent pays as an SPL delegate inside an approved amount, the owner is the sender of every vault, and a cancel returns the tokens to the owner. Version 1 has run in tests only. The token vault program on devnet has no op 4 yet.
+- The run covered allow, review with a cancel, and the limit. A release after the window, a block answer and an unreadable check ran in tests only.
+- One run on devnet with a test token. No outside review.
+
 ## Tests
 
 ```
@@ -136,7 +156,7 @@ npm test
 
 17 tests run the real token vault program in LiteSVM with mocked recipient check answers: direct payouts and repeats, the vault path with cancel and with release, a vault closed by somebody else, both limits, block, a check that cannot be read, a failed send, an unrecorded send, a restart on the same ledger file, dry run, check pricing, pause and resume, revoke with the sweep, the action log, plan rules and the CLI refusals.
 
-Not run yet: a devnet run with the live recipient check. The tests make no network call. The dry run of `scripts/devnet-run.ts` reads devnet and simulates its transactions.
+The tests make no network call. The one devnet run with the live recipient check is described above. The dry run of `scripts/devnet-run.ts` reads devnet and simulates its transactions.
 
 ## Limits of this template
 
