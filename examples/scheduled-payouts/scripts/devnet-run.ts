@@ -17,7 +17,6 @@
  * The dry run reads devnet, runs the lookalike check on the agent's devnet history, probes the check endpoint
  * with no key (HTTP 401 is the expected answer), uses ASSUMED verdicts in place of the live check, and simulates
  * the transactions that can be simulated before anything exists on chain. It sends nothing.
- * Every request to the check carries `X-Noventia-Traffic: own`.
  */
 import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -44,7 +43,8 @@ const PROGRAM = "8F9a5e1k4VsgUtiT43ZbdrvrRL3Rb8ptumqmqE2aomVo" as Address; // to
 const MINT = "4bQz3hvP87hCc7KakcsFQWihuAGuciBJnaQTPRTEG8E4" as Address; // devnet test mint of 7 December 2026, 6 decimals
 const USDC_MAINNET = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" as Address; // named in the check request for pricing
 const RECIPIENT = (process.env.RUN_RECIPIENT ?? "8515XnFqwJfJ2K3Hid36HCp7coYd8VzAUtnXJkgJZmDD") as Address;
-const OWN = { "X-Noventia-Traffic": "own" };
+/** Extra request headers for the check, as JSON in NOVENTIA_API_HEADERS (optional). */
+const EXTRA: Record<string, string> = process.env.NOVENTIA_API_HEADERS ? JSON.parse(process.env.NOVENTIA_API_HEADERS) : {};
 const DEC = 6;
 const UNIT = 10n ** BigInt(DEC);
 const SMALL = "5", LARGE = "1000", OVER = "2000";
@@ -89,7 +89,7 @@ out("cluster     : devnet (genesis hash matches)");
 out(`agent       : ${agentAddr}`);
 out(`recipient   : ${RECIPIENT}`);
 out(`paid token  : devnet test mint ${MINT}`);
-out(`check       : ${CHECK_BASE}/recipient, header X-Noventia-Traffic: own`);
+out(`check       : ${CHECK_BASE}/recipient`);
 out(`pricing     : ${CHECK_PRICING_NOTE} (check request names ${USDC_MAINNET})`);
 out(`limit       : ${LIMIT.perPayout} per payout, ${LIMIT.perPeriod} per ${LIMIT.periodSeconds} s; cancel window ${CANCEL_WINDOW} s`);
 
@@ -150,7 +150,7 @@ const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 const log = new DecisionLog(consoleSink(send ? join(runDir, `decisions-${stamp}.jsonl`) : undefined), [apiKey]);
 const agent = new DemoAgent({
   chain, payer, programId: PROGRAM, mint: MINT, log,
-  noventia: send ? new HttpNoventiaClient({ apiKey, baseUrl: CHECK_BASE, timeoutMs: 20_000, headers: OWN, fetchImpl: countingFetch }) : assumed,
+  noventia: send ? new HttpNoventiaClient({ apiKey, baseUrl: CHECK_BASE, timeoutMs: 20_000, headers: EXTRA, fetchImpl: countingFetch }) : assumed,
   lookalike: makeLookalikeChecker({ rpcUrl: RPC, maxSignatures: 25 }),
   reviewTimerSeconds: CANCEL_WINDOW, vaults: send ? fileVaultStore(join(runDir, `vaults-${stamp}.jsonl`)) : memoryVaultStore(),
   dryRun: !send, checkPricing: { mint: USDC_MAINNET, decimals: DEC },
@@ -159,7 +159,7 @@ const sched = new ScheduledPayouts({ agent, plan, ledger: send ? fileLedger(join
 
 if (!send) {
   // 1. the check endpoint answers; with no key the expected answer is 401
-  const probe = await fetch(`${CHECK_BASE}/recipient`, { method: "POST", headers: { "content-type": "application/json", ...OWN }, body: "{}" }).then((r) => r.status).catch((e) => `unreachable: ${e instanceof Error ? e.message : e}`);
+  const probe = await fetch(`${CHECK_BASE}/recipient`, { method: "POST", headers: { "content-type": "application/json", ...EXTRA }, body: "{}" }).then((r) => r.status).catch((e) => `unreachable: ${e instanceof Error ? e.message : e}`);
   out(`check probe : HTTP ${probe} with no key (401 is expected)`);
   // 2. the plan through the agent: live lookalike check, ASSUMED verdicts, limit logic
   const r = await sched.tick();
