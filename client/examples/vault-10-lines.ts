@@ -18,11 +18,15 @@ import {
 } from "@solana/kit";
 import { solVault, vaultStage, parseVaultError, getClusterTime } from "../src/vault/index.ts";
 
+for (const name of ["SIGNER_MODULE", "RECIPIENT"]) {
+  if (!process.env[name]) { console.error(`Set ${name}. The comment at the top of this file shows the whole command.`); process.exit(2); }
+}
+
 // ---- rpc, signer and sendTx are yours. This is one way to define them.
 const rpc = createSolanaRpc(process.env.RPC_URL ?? "http://127.0.0.1:8899");
-const signerModule = (await import(pathToFileURL(resolve(process.env.SIGNER_MODULE ?? "./signer.ts")).href)) as { getSigner(): Promise<TransactionSigner> };
+const signerModule = (await import(pathToFileURL(resolve(process.env.SIGNER_MODULE!)).href)) as { getSigner(): Promise<TransactionSigner> };
 const signer = await signerModule.getSigner();
-const recipient = address(process.env.RECIPIENT ?? "");
+const recipient = address(process.env.RECIPIENT!);
 
 async function sendTx(instructions: Instruction[]): Promise<string> {
   const { value: blockhash } = await rpc.getLatestBlockhash().send();

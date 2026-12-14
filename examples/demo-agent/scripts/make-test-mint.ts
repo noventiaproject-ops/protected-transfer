@@ -15,7 +15,13 @@ import { getSigner } from "./local-signer.ts";
 const url = process.env.RPC_URL ?? "http://127.0.0.1:8899";
 const amount = parseUiAmount(process.argv[2] ?? "5000", TEST_MINT_DECIMALS);
 const chain = new KitDevnetChain(url);
-await chain.assertDevnet();
+try {
+  await chain.assertDevnet();
+} catch (e) {
+  console.error(`${url} did not answer as devnet or as a test validator on this machine: ${e instanceof Error ? e.message : e}`);
+  console.error("Start solana-test-validator first (the repository README, \"Run it on your machine\"), or set RPC_URL.");
+  process.exit(1);
+}
 const wallet = await getSigner();
 const mint = await findTestMintAddress(wallet.address);
 const { value: existing } = await chain.rpc.getAccountInfo(mint, { encoding: "base64" }).send();

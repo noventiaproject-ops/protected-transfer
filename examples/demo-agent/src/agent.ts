@@ -138,9 +138,20 @@ export class DemoAgent {
 
   /** Refuses a Token-2022 / non-classic mint and a missing or wrong sender token account. */
   async init(): Promise<void> {
-    this.decimals = await checkClassicMint(this.o.chain.rpc, this.o.mint);
+    try {
+      this.decimals = await checkClassicMint(this.o.chain.rpc, this.o.mint);
+    } catch (e) {
+      if (msg(e) === "mint not found") throw new Error(`mint not found: ${this.o.mint} does not exist on this cluster. A test validator starts without the devnet mints; scripts/make-test-mint.ts makes a test mint of your own`);
+      throw e;
+    }
     this.senderTokenAccount = await findAssociatedTokenAddress({ owner: this.sender, mint: this.o.mint });
-    await checkClassicTokenAccount(this.o.chain.rpc, { tokenAccount: this.senderTokenAccount, mint: this.o.mint, owner: this.sender, what: "agent token account" });
+    try {
+      await checkClassicTokenAccount(this.o.chain.rpc, { tokenAccount: this.senderTokenAccount, mint: this.o.mint, owner: this.sender, what: "agent token account" });
+    } catch (e) {
+      if (msg(e) === "agent token account not found")
+        throw new Error(`agent token account not found: the agent ${this.sender} holds no tokens of the mint ${this.o.mint} yet (its token account would be ${this.senderTokenAccount}). Send the agent some of that token before it pays; scripts/make-test-mint.ts makes a test token of your own`);
+      throw e;
+    }
   }
 
   async payAll(list: { address: string; amount: string }[]): Promise<PaymentResult[]> {
