@@ -292,7 +292,7 @@ Builders for the classic SPL Token vault program (`program/ProtectedTransfer/Tok
 | reclaim | `getTokenReclaimInstruction` | same as cancel | `[3]` | sender, when `now >= releaseAt + 7 days` |
 
 - `state = PDA([nonce as u32 LE, sender], programId)` (`findTokenStateAddress`), the same seeds the program signs with.
-- `rent` funds the **168-byte** state account: `getTokenStateRent(rpc)`. The builders refuse `rentLamports: 0n`. `prepareTokenCreate` reads the minimum from the cluster and refuses anything below it; `getTokenCreateInstruction` does the same when you pass `rentExemptMinimum`.
+- `rent` funds the **168-byte** state account: `getTokenStateRent(rpc)`. The builders refuse `rentLamports: 0n`. `prepareTokenCreate` reads the minimum from the cluster and refuses anything below it; `getTokenCreateInstruction` and `getTokenCreateDelegatedInstruction` do the same when you pass `rentExemptMinimum`.
 - The **vault token account must exist before create**: an initialized token account of `mint` owned by the state PDA, empty, with no delegate, no close authority, and not native. `getCreateVaultTokenAccountInstruction` builds an Associated Token Account `CreateIdempotent` for the state PDA (`findAssociatedTokenAddress`); send it before create, in the same or an earlier transaction.
 - The program reads decimals from the mint and moves tokens with `TransferChecked`; the data carries no decimals.
 - Settle (cancel, release, reclaim) pays tokens, then `CloseAccount` on the vault token account (its rent goes to the sender), then the state account's lamports go to the sender. Extra tokens someone pushes into the vault follow the balance: to the sender on cancel/reclaim, to the recipient on release.

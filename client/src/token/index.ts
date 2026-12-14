@@ -214,6 +214,8 @@ export interface TokenCreateDelegatedParams {
   delaySeconds?: bigint;
   /** Rent-exempt minimum for the 168-byte state account: `getTokenStateRent(rpc)`. Paid by the authority; it goes to the owner when the vault closes. */
   rentLamports: bigint;
+  /** Optional: the cluster's rent-exempt minimum for 168 bytes, when you hold it already. A smaller `rentLamports` is refused. */
+  rentExemptMinimum?: bigint;
   tokenProgram?: Address;
 }
 
@@ -228,7 +230,7 @@ export async function getTokenCreateDelegatedInstruction(p: TokenCreateDelegated
   if (p.owner === p.recipient) throw new Error("recipient must differ from the owner");
   if (u64(p.amount, "amount") === 0n) throw new RangeError("amount must be > 0");
   const delaySeconds = resolveDelaySeconds(p.delaySeconds);
-  u64(p.rentLamports, "rentLamports");
+  assertRentCovers(u64(p.rentLamports, "rentLamports"), p.rentExemptMinimum, `${TOKEN_STATE_SIZE}-byte state account`, "getTokenStateRent(rpc)");
   const tokenMeta = classicOnly(p.tokenProgram);
   const [state, bump] = await findTokenStateAddress({ programId: p.programId, sender: p.owner, nonce: p.nonce });
   const vaultTokenAccount = p.vaultTokenAccount ?? (await findAssociatedTokenAddress({ owner: state, mint: p.mint }));

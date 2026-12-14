@@ -309,6 +309,11 @@ test("6. refusals: no signature, a token account of somebody else, owner = recip
   assert.equal(sameRecip.ok, false, "owner = recipient is refused on chain");
 
   await assert.rejects(getTokenCreateDelegatedInstruction({ programId: PROGRAM, authority: OWNER, owner: OWNER, recipient: RECIPIENT, mint: MINT, ownerTokenAccount: PAYOUT_TA, nonce: 25, amount: AMOUNT, rentLamports: rent }), /same account/);
+  // a rent of 0, and a rent below the minimum the caller names, are refused before an instruction is built
+  const rp = { programId: PROGRAM, authority: AGENT, owner: OWNER, recipient: RECIPIENT, mint: MINT, ownerTokenAccount: PAYOUT_TA, nonce: 26, amount: AMOUNT };
+  await assert.rejects(getTokenCreateDelegatedInstruction({ ...rp, rentLamports: 0n }), /rentLamports is 0.*getTokenStateRent/);
+  await assert.rejects(getTokenCreateDelegatedInstruction({ ...rp, rentLamports: rent - 1n, rentExemptMinimum: rent }), /below the rent-exempt minimum/);
+  assert.ok(await getTokenCreateDelegatedInstruction({ ...rp, rentLamports: rent, rentExemptMinimum: rent }));
   const twice = await delegated(svm, 25, { edit: (ix) => meta(ix, 1, { address: AGENT, role: AccountRole.WRITABLE_SIGNER }) });
   assert.equal(twice.ok, false, "the same account as authority and owner is refused on chain");
 
