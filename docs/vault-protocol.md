@@ -307,7 +307,7 @@ The full statement is in the [README](../README.md#what-is-proven-what-is-tested
 | --- | --- |
 | The payout rules: who can cancel, release and reclaim, when, and how the vault balance is split (`payoutStep`) | Proven in Lean at model level: 13 theorems, checked by the Lean kernel on every build. |
 | The instruction handlers: account checks, how the sender flag is computed, where the two shares are credited, `create`, all token transfers | Tested, with no proof. 44 SOL tests and 54 token tests run the compiled programs in LiteSVM. A differential test compared the Lean definition with the compiled programs on 271,135 cases with 0 mismatches. |
-| Devnet | Create with cancel and create with release ran for both programs. Reclaim has not run on devnet yet. A release sent by a wallet other than the sender was confirmed by simulation against devnet and by the LiteSVM tests; the release transactions recorded so far were sent by the sender's wallet. |
+| Devnet | Create with cancel and create with release ran for both programs. A SOL reclaim ran on devnet on 14 December 2026; a token reclaim has not run there. A release sent by a wallet other than the sender was confirmed by simulation against devnet and by the LiteSVM tests; the release transactions recorded so far were sent by the sender's wallet. |
 | Calling through CPI | Tested in LiteSVM with the example program. Not run on a validator or on devnet. |
 | The compiler from Lean to sBPF, the Lean kernel, the Solana runtime, the System and SPL Token programs | Trusted. |
 | The upgrade authority | Trusted. The holder of that key can replace the code of both programs. |
