@@ -2,7 +2,7 @@
 
 Status: a review by the authors of their own code, written on 2 December 2026. No third party has looked at it. On 2 December 2026 both programs were deployed to the devnet ids and read back from the public devnet RPC; the hashes are in REVIEW.md §0. The programs' `maxDelay` is 86,400 s. The SDK default timer is 60 s (SDK range 30–86,400 s), which the program does not see.
 
-Update of 12 December 2026: the token program gained create by a delegate (op 4, row K1b). That token build is recorded in REVIEW.md §0, was tested locally and **is not on devnet**; devnet runs the token build of 5 December 2026. `T:` and `V:` line numbers were moved to this commit. The SOL program is unchanged.
+Update of 12 December 2026: the token program gained create by a delegate (op 4, row K1b). That token build is recorded in REVIEW.md §0, was tested locally. Update of 14 December 2026: devnet runs that token build since the upgrade in slot 533103381; create by a delegate was simulated there with real accounts, and no signed create by a delegate has been sent there by us yet. `T:` and `V:` line numbers were moved to this commit. The SOL program is unchanged.
 
 How to read it. Every row names the path funds could take, the line that governs it, and what blocks a wrong outcome. The last column says how strongly:
 
@@ -135,7 +135,7 @@ Funds could leave or become stuck in ways the programs do not govern:
 | `.so` hashes | `sha256sum` and Lean Verify hashes of the local copies equal REVIEW.md (`6c5fe5db…24b3`, `156bbff8…9cc3`; trimmed `7a7f975b…e8cd`, `91f8ae17…f7d6`). |
 | SOL LiteSVM tests (`pt-tests`) | 44 passed, 0 failed (output: `docs/TEST-RUNS.txt`) |
 | Token LiteSVM tests (`token`, real SPL Token program) | 54 passed, 0 failed |
-| Token build of 12 December 2026 (op 4), local | `lake build` green, no `sorry`; SOL `.so` byte-identical to devnet's; SOL tests 44 passed, token tests 54 passed, `client/test/token-delegated.test.ts` 10 passed, payout diff 271,135 cases with 0 mismatches. Not deployed. |
+| Token build of 12 December 2026 (op 4), local | `lake build` green, no `sorry`; SOL `.so` byte-identical to devnet's; SOL tests 44 passed, token tests 54 passed, `client/test/token-delegated.test.ts` 10 passed, payout diff 271,135 cases with 0 mismatches. On devnet since 14 December 2026. |
 | Lean proofs (`lake build`) | **not re-run** (the main checkout's lean-svm package is broken and `lake` is not run there; Lean Verify rebuilds them in Docker). REVIEW.md records them as checked at this commit. |
 
 ## 7. SDK timer default and the mainnet build tools

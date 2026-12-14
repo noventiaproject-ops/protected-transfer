@@ -165,7 +165,7 @@ Effect: the sender pays `rent` into the state account (System Program transfer, 
 
 ### create by a delegate (tag 4)
 
-Not on devnet yet. This instruction is in the source and in the local tests; the token program on devnet is the build of 5 December 2026, which has tags 0 to 3.
+On devnet since the upgrade of 14 December 2026 (slot 533103381). The token build devnet ran before that, of 5 December 2026, has tags 0 to 3.
 
 The data is the 32 bytes of `create` with tag 4. An SPL delegate signs in place of the owner of the tokens.
 

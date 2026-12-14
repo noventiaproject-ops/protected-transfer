@@ -4,7 +4,7 @@ This is for whoever reviews the two on-chain programs before they go to devnet. 
 
 Status: prototype, **not audited**. Devnet only: deployed to devnet by the deployer on 2026-12-02 (the build without security.txt, §0); not on mainnet. Line numbers below refer to this commit.
 
-Token build of 12 December 2026: `Token.lean` gained a fifth instruction, create by an SPL delegate (op 4, §2.8). That build is recorded in §0 and was built and tested locally. **It is not on devnet.** Devnet runs the token build of 5 December 2026 (`eb5ad11f…5913`, 11,512 bytes) until the deployer upgrades it. The SOL program is byte-identical to the one on devnet.
+Token build of 12 December 2026: `Token.lean` gained a fifth instruction, create by an SPL delegate (op 4, §2.8). That build is recorded in §0 and was built and tested locally. Devnet runs it since the upgrade of 14 December 2026 (slot 533103381); before that devnet ran the token build of 5 December 2026 (`eb5ad11f…5913`, 11,512 bytes). The SOL program is byte-identical to the one on devnet.
 
 Devnet program ids (2026-12-01): both programs now accept only their declared devnet id (§0.1). The ids are public addresses supplied by the deployer; no key is in this repository. Nothing was deployed or upgraded by us.
 
@@ -64,7 +64,7 @@ c30d809b62751596af0f6d14da1e62808504821e047de62c33e44007b3c1f57f  protected_tran
 
 Both binaries rebuilt byte-identical across separate builds (`cmp`). `scripts/deploy-devnet.sh`, `scripts/test-payout-diff.sh` and `scripts/lean-verify-devnet.sh` accept only these two lines; the deploy script reads them from between the `current-devnet-build` markers above, so the older hashes below cannot be picked up by accident.
 
-The token line is the build of 12 December 2026 with op 4 (480 bytes larger). It is not on devnet yet. The token build devnet runs since 2026-12-05, which the tests load for the upgrade rehearsal (§4.3):
+The token line is the build of 12 December 2026 with op 4 (480 bytes larger). Devnet runs it since 2026-12-14 (slot 533103381). The token build devnet ran from 2026-12-05 until then, which the tests load for the upgrade rehearsal (§4.3):
 
     eb5ad11f166eaf53edcd68101ebaa5497ffa2b626d1466ac798f6a4210705913  protected_transfer_token.so  (11,512 bytes; Lean Verify bf3daddb…061d)
 

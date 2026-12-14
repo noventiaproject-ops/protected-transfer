@@ -52,10 +52,14 @@ and fails with `IncorrectProgramId` anywhere else. The ids and the deployer are 
 
 Both programs carry a [security.txt](https://github.com/neodyme-labs/solana-security-txt) (contact, policy, source).
 It sits in a non-loaded ELF section after the code: the code the loader maps is the same as in the build without it
-(REVIEW.md §0.2). Devnet runs this build since Saturday 5 December 2026 (an in-place upgrade of the same program
-ids, slots 529815178 and 529815262; no final deployment). `lean-verify check` of this repository against devnet
-printed the same hash built and on chain for both programs that day (docs/lean-verify.md). Before the upgrade
-devnet ran the build without that section: `protected_transfer.so` sha256 `6c5fe5dbf8b3b70de6b8f2cc93c0c1c609410b840b1312f2cf35b66b0f9e24b3`,
+(REVIEW.md §0.2). Devnet runs the SOL build since Saturday 5 December 2026 and the token build with create by a
+delegate (op 4) since Monday 14 December 2026 (in-place upgrades of the same program ids, slots 529815178 and
+533103381; no final deployment). On 14 December the bytes on chain were read back and equal the built token file, and
+the devnet verifier of OtterSec reports the token program as verified at the commit of that build. Create by a
+delegate was simulated on devnet with real accounts after the upgrade; we have sent no signed create by a delegate
+there yet. A plain token create and its cancel were sent on the new build that day and passed. `lean-verify check`
+of this repository against devnet printed the same hash built and on chain for both programs that day
+(docs/lean-verify.md). Before the upgrade of 5 December devnet ran the build without that section: `protected_transfer.so` sha256 `6c5fe5dbf8b3b70de6b8f2cc93c0c1c609410b840b1312f2cf35b66b0f9e24b3`,
 `protected_transfer_token.so` sha256 `156bbff8a3cc469e480b6e729c6046e37fbc457c4c84c8981ace1b60472f9cc3` (REVIEW.md §0).
 That build is the `program/build/base/` output of this source.
 
@@ -107,7 +111,8 @@ SOL program, 0.01 SOL per vault, 30 second timer:
 
 Vault left open for a reclaim: [`7Phub11A1bcJzD84XSCULBvzRVTwL3QTnjKWcBLYDKvM`](https://explorer.solana.com/address/7Phub11A1bcJzD84XSCULBvzRVTwL3QTnjKWcBLYDKvM?cluster=devnet), 0.001 SOL, created in [`2MXyANEj3boctoCpCMWHnytCUcGbQoHDPHgB499J9k2apv1DY6ChQXAtH8SgBFUDF3c1HYy99biuscp9MnwMEbgW`](https://explorer.solana.com/tx/2MXyANEj3boctoCpCMWHnytCUcGbQoHDPHgB499J9k2apv1DY6ChQXAtH8SgBFUDF3c1HYy99biuscp9MnwMEbgW?cluster=devnet),
 `releaseAt` 2026-12-07T20:29:26Z. The sender can reclaim it from 2026-12-14T20:29:26Z if nobody releases it before
-that. No reclaim has run on devnet yet.
+that. The sender reclaimed it on 14 December 2026 in [`2vuZdjeWcTnLdCaStsaaFkqARJBwSN8bwFTzUs4u7xCK1qQZLe3UgxyeLtUYA5pm4LdStpCttcf2VS65bFrHUBZE`](https://explorer.solana.com/tx/2vuZdjeWcTnLdCaStsaaFkqARJBwSN8bwFTzUs4u7xCK1qQZLe3UgxyeLtUYA5pm4LdStpCttcf2VS65bFrHUBZE?cluster=devnet): the sender
+received everything the vault held less the fee, the recipient received nothing, the vault is closed.
 
 ## What is proven, what is tested, what is trusted
 
@@ -220,7 +225,7 @@ Neither proven nor tested, or tested in part:
 - No theorem is specific to the token program. It calls the same `payoutStep` with the vault's token balance; the
   token transfers, the close of the vault token account and the checks around them are tested, not proven.
 - `create` has no theorem and is outside the differential test.
-- No reclaim has run on devnet. One SOL vault is left open for it (section "Devnet run of 7 December 2026").
+- One reclaim has run on devnet, of a SOL vault (section "Devnet run of 7 December 2026"). No token reclaim has run there.
 - A vault token account frozen by the mint's freeze authority, a closed recipient token account, a `rent` argument
   below the rent-exempt minimum, and vaults at a non-canonical bump are untested.
 - No fuzzing of the handlers or of account inputs, and no compute budget stress test.
@@ -413,8 +418,8 @@ c30d809b62751596af0f6d14da1e62808504821e047de62c33e44007b3c1f57f  protected_tran
 ```
 <!-- readme-build-hashes:end -->
 
-The token line is the build of 12 December 2026 (create by a delegate, op 4). It is not on devnet yet; devnet runs
-the token build of 5 December 2026 (`eb5ad11f…5913`, 11,512 bytes) until the upgrade.
+The token line is the build of 12 December 2026 (create by a delegate, op 4). Devnet runs it since the in-place upgrade of 14 December 2026 (slot 533103381).
+Before that devnet ran the token build of 5 December 2026 (`eb5ad11f…5913`, 11,512 bytes).
 
 `program/build/base/` holds the lean-svm output alone (the code that runs); `program/build/` holds the files with the
 security.txt section.
