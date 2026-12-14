@@ -126,7 +126,7 @@ A devnet test token has no price, so a check that looks at the size of a payment
 
 With it the amount is priced as USDC for the check and paid in a devnet test token: the check request names the given mint with the same amount in token units, and the payment uses the configured `mint`. Every decision log line of such a payment carries `checkPricing` with the note "amount priced as USDC for the check, paid in a devnet test token". Leave the option out when the paid token is one the check can value.
 
-`scripts/devnet-run.ts` is one scripted devnet run that uses this option: a small payout (allow, paid directly), a 1,000 token payout to a young recipient (review, into the vault, then cancelled) and a payout above the limit (refused by the agent). Its default mode is a dry run that reads no key file and no API key and sends nothing.
+`scripts/devnet-run.ts` is one scripted devnet run that uses this option: a small payout (allow, paid directly), a 1,000 token payout to a young recipient (review, into the vault, then cancelled) and a payout above the limit (refused by the agent). Its default mode is a dry run that reads no key file and no API key and sends nothing. Start it with `AGENT=<agent address> node scripts/devnet-run.ts`.
 
 ## Live devnet run, 13 December 2026
 

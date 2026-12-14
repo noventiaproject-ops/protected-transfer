@@ -253,6 +253,79 @@ REVIEW.md                   what is checked, tested, proven and not proven
 SECURITY.md                 how to report a problem
 ```
 
+## Quickstart
+
+Run on 14 December 2026 from a fresh clone with an empty npm cache: in a `node:lts` container (Debian 13,
+Node.js 26.15) and on Windows 11.
+
+| For | You need |
+|---|---|
+| every step | git, bash, curl, Python 3 and a C compiler. The `node:lts` image has them; on Ubuntu: `sudo apt-get install -y git curl python3 build-essential` |
+| the TypeScript client and the examples | Node.js 22.18 or newer. Node runs the `.ts` files directly, and with an older version `npm ci` stops with `EBADENGINE` |
+| building the programs | [elan](https://github.com/leanprover/elan). It installs the Lean version named in `program/lean-toolchain` on the first build |
+| the Rust tests | Rust 1.97.1 or newer through [rustup](https://rustup.rs) (1.100.1 was used) |
+
+The Solana CLI is not needed to build or to test. The toolchains and the build take about 6 GB of disk.
+
+### Linux, or any system with Docker
+
+```sh
+docker run --rm -it node:lts bash        # optional: a clean container; skip it on a Linux machine with Node.js 22.18 or newer
+
+curl -sSf https://elan.lean-lang.org/elan-init.sh | sh -s -- -y --default-toolchain none
+curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.100.1
+export PATH="$HOME/.elan/bin:$HOME/.cargo/bin:$PATH"
+
+git clone https://github.com/noventiaproject-ops/protected-transfer.git
+cd protected-transfer
+./scripts/build-program.sh        # Lean proofs and both programs
+./scripts/test-program.sh         # Rust tests of both programs
+./scripts/test-payout-diff.sh     # Lean definition against both programs
+./scripts/test-security-txt.sh
+(cd client && npm ci && npx tsc --noEmit && npm test)
+(cd examples/demo-agent && npm ci && npm test && npm run typecheck)
+(cd examples/scheduled-payouts && npm ci && npm test && npm run typecheck)
+sha256sum program/build/*.so      # compare with "Build and test" below
+```
+
+Measured in the container in two runs, downloads included: the build 115 and 199 s, the Rust tests 54 and 88 s, the
+differential test 124 and 225 s, every other step under 30 s; 7 and 10 minutes in all. macOS was not run.
+
+The third example has its own small Lean build ([examples/cpi-caller](examples/cpi-caller/README.md)), 79 s in the same container:
+
+```sh
+cd examples/cpi-caller
+lake build && mkdir -p build
+lake exe lean-svm build VaultCaller VaultCaller.entrypoint -o build/vault_caller.so
+npm install
+VAULT_SO=../../program/build/protected_transfer.so CALLER_SO=build/vault_caller.so npm test
+```
+
+### Windows
+
+The build and test scripts are bash, and the `litesvm` npm package that the tests load has no Windows build (the
+tests stop with `Cannot find native binding`). Run the block above inside WSL2: in Ubuntu, or in the `node:lts`
+container with Docker in WSL2, which is how it was run on Windows 11.
+
+Windows itself, in Git Bash with Node.js 22.18 or newer, runs the parts that need no program build: the installs,
+the type checks, the command line tools and the dry runs.
+
+```sh
+git clone https://github.com/noventiaproject-ops/protected-transfer.git
+cd protected-transfer/client && npm ci && npx tsc --noEmit
+cd ../examples/demo-agent && npm ci && npm run typecheck
+cd ../scheduled-payouts && npm ci && npm run typecheck
+AGENT=<a devnet address> node scripts/devnet-run.ts     # dry run: reads devnet, sends nothing, needs no key
+```
+
+### Running the examples against devnet
+
+Each example sends only with a signer that you provide, and its dry run sends nothing:
+[examples/demo-agent](examples/demo-agent/README.md#run-devnet) (a payment agent; needs a Noventia API key, also for its dry run),
+[examples/scheduled-payouts](examples/scheduled-payouts/README.md#run-it) (scheduled payouts; `scripts/devnet-run.ts`
+has a dry run without a key) and [examples/cpi-caller](examples/cpi-caller/README.md) (local tests only, deployed on
+no cluster).
+
 ## Build and test
 
 Toolchain used for the numbers here:
