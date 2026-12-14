@@ -134,6 +134,8 @@ It imports the token vault builders from `../../client/src/token` and the lookal
 You supply the signer. The agent **refuses to send anything without it**, and this repo never creates,
 derives, loads or stores a key.
 
+Get a key in the developer cabinet at noventia.xyz/cabinet.
+
 ```sh
 cd examples/demo-agent && npm install
 cp config.example.json agent.config.json         # set the recipients

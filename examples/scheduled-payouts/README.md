@@ -72,7 +72,7 @@ Keys are built from the id and the occurrence number. Once an id has ledger entr
 
 ## Run it
 
-Requirements: Node.js 22.18 or newer; `npm ci` in `client/`, in `examples/demo-agent/` and here.
+Requirements: Node.js 22.18 or newer; `npm ci` in `client/`, in `examples/demo-agent/` and here. Get a key in the developer cabinet at noventia.xyz/cabinet.
 
 ```
 cp config.example.json payouts.config.json     # set the recipients and the plan
