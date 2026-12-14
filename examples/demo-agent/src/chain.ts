@@ -1,6 +1,7 @@
 /**
  * What the agent needs from a chain: account reads, the cluster clock and "send these instructions".
- * Tests implement it on LiteSVM. `KitDevnetChain` implements it on a devnet RPC with a signer the USER supplies.
+ * Tests implement it on LiteSVM. `KitDevnetChain` implements it on a devnet RPC, or on a validator running on this
+ * machine, with a signer the USER supplies.
  * Nothing here creates, derives, loads or stores a key.
  */
 import {
@@ -22,17 +23,47 @@ export interface Chain {
 /** Devnet genesis hash; the same constant scripts/deploy-devnet.sh checks. */
 export const DEVNET_GENESIS_HASH = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
 
+/** Genesis hashes of the two other public clusters. A local URL that answers with one of them is refused. */
+export const MAINNET_GENESIS_HASH = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
+export const TESTNET_GENESIS_HASH = "4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY";
+
+/** True for an RPC URL of this machine (localhost, 127.0.0.1, ::1): a local test validator. */
+export function isLocalRpcUrl(url: string): boolean {
+  try {
+    const h = new URL(url).hostname;
+    return h === "localhost" || h === "127.0.0.1" || h === "[::1]" || h === "::1";
+  } catch {
+    return false;
+  }
+}
+
 /**
- * A devnet chain over JSON-RPC. Refuses any cluster whose genesis hash is not devnet's (so a mainnet URL cannot
- * be used by mistake). Not exercised by the tests (they make no network calls); see README "Running on devnet".
+ * Which cluster a genesis hash belongs to for this demo. Devnet is accepted from any URL. A URL of this machine
+ * is accepted as a local test validator unless it answers with the mainnet or testnet genesis hash. Everything
+ * else throws, so a mainnet URL cannot be used by mistake.
+ */
+export function clusterOf(url: string, genesisHash: string): "devnet" | "local" {
+  if (genesisHash === DEVNET_GENESIS_HASH) return "devnet";
+  if (genesisHash === MAINNET_GENESIS_HASH || genesisHash === TESTNET_GENESIS_HASH) throw new Error(`cluster is not devnet or a local test validator (genesis ${genesisHash})`);
+  if (isLocalRpcUrl(url)) return "local";
+  throw new Error(`cluster is not devnet (genesis ${genesisHash}, expected ${DEVNET_GENESIS_HASH}); a local test validator is accepted on a localhost URL`);
+}
+
+/**
+ * A devnet chain over JSON-RPC; a test validator on this machine is accepted too. Refuses every other cluster
+ * (see `clusterOf`). Its sends are not exercised by the tests (they make no network calls).
  */
 export class KitDevnetChain implements Chain {
   readonly rpc;
   readonly #raw;
+  readonly #url: string;
   #checked = false;
+  /** Set by `assertDevnet`: "devnet", or "local" for a test validator on this machine. */
+  cluster: "devnet" | "local" | null = null;
 
   constructor(url: string) {
     if (/mainnet/i.test(url)) throw new Error("refusing a mainnet RPC URL: this demo is devnet only");
+    this.#url = url;
     this.#raw = createSolanaRpc(url);
     this.rpc = this.#raw as unknown as TokenRpc;
   }
@@ -40,7 +71,7 @@ export class KitDevnetChain implements Chain {
   async assertDevnet(): Promise<void> {
     if (this.#checked) return;
     const g = await this.#raw.getGenesisHash().send();
-    if (g !== DEVNET_GENESIS_HASH) throw new Error(`cluster is not devnet (genesis ${g}, expected ${DEVNET_GENESIS_HASH})`);
+    this.cluster = clusterOf(this.#url, g);
     this.#checked = true;
   }
 

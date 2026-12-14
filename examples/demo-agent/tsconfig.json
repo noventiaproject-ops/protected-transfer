@@ -13,5 +13,5 @@
     "baseUrl": ".",
     "paths": { "@solana/kit": ["./node_modules/@solana/kit"] }
   },
-  "include": ["src", "test", "signer.example.ts"]
+  "include": ["src", "test", "scripts", "signer.example.ts"]
 }

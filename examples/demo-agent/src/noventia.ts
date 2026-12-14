@@ -50,6 +50,28 @@ export interface NoventiaCheckClient {
   checkRecipient(req: RecipientCheckRequest): Promise<CheckOutcome>;
 }
 
+/** The reason code of every answer the mock check gives. */
+export const MOCK_REASON_CODE = "mock_check";
+/** The label every answer of the mock check carries, in the reason text and in the logged answer. */
+export const MOCK_CHECK_NOTE = "MOCK CHECK: no request was made to Noventia. This answer is made up on this machine and says nothing about the recipient.";
+
+/**
+ * A stand-in for the recipient check, for trying the agent with no key (`--mock-check`). It makes no request.
+ * Every recipient gets the one decision it was built with (default `review`, the path through the vault), with
+ * the reason code `mock_check` and the label above. Use it to see the three paths; it is not a check.
+ */
+export class MockNoventiaClient implements NoventiaCheckClient {
+  readonly decision: Decision;
+  constructor(decision: Decision = "review") {
+    if (!DECISIONS.has(decision)) throw new Error("mock decision must be allow, review or block");
+    this.decision = decision;
+  }
+  async checkRecipient(req: RecipientCheckRequest): Promise<CheckOutcome> {
+    const d = this.decision;
+    return { ok: true, decision: d, complete: true, reasons: [{ code: MOCK_REASON_CODE, decision: d, text: MOCK_CHECK_NOTE }], raw: { mock: true, note: MOCK_CHECK_NOTE, request: req } };
+  }
+}
+
 /** Documented base address (https://noventia.xyz/developers). Override with NOVENTIA_API_BASE. */
 export const DOCUMENTED_BASE = "https://core.noventia.app/v1/public";
 

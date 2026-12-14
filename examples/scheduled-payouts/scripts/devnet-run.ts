@@ -1,5 +1,6 @@
 /**
- * One devnet run of the scheduled payouts template with the live recipient check (devnet only).
+ * One scripted run of the scheduled payouts template: on devnet with the live recipient check, or on devnet or a
+ * test validator on your machine with a mock check and no API key.
  *
  * It shows three payouts from one plan:
  *   small  5 tokens      under the limit                      expected: allow  -> paid directly
@@ -13,6 +14,15 @@
  *     AGENT=<agent address> node scripts/devnet-run.ts
  *   live:
  *     NOVENTIA_API_KEY=... DEMO_KEYPAIR_PATH=<agent wallet file> node scripts/devnet-run.ts --send
+ *   live with no API key (MOCK CHECK: made-up verdicts, small = allow, large = review, no request to Noventia):
+ *     DEMO_KEYPAIR_PATH=<agent wallet file> node scripts/devnet-run.ts --send --mock-check
+ *
+ * Env: DEVNET_RPC (default the public devnet RPC; a test validator on your machine is accepted, for example
+ * http://127.0.0.1:8899), RUN_MINT (a classic SPL Token mint with 6 decimals; default the devnet test mint of
+ * 7 December 2026, which only its own mint authority can mint), RUN_RECIPIENT, RUN_DIR, NOVENTIA_API_BASE.
+ * The agent needs 1,005 tokens of the mint. When it holds less, the script mints the rest if the agent is the
+ * mint authority, and creates the agent's token account if it is missing. For a mint of your own run
+ * ../demo-agent/scripts/make-test-mint.ts and pass the address it prints as RUN_MINT.
  *
  * The dry run reads devnet, runs the lookalike check on the agent's devnet history, probes the check endpoint
  * with no key (HTTP 401 is the expected answer), uses ASSUMED verdicts in place of the live check, and simulates
@@ -21,8 +31,8 @@
 import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
-  AccountRole, appendTransactionMessageInstructions, compileTransaction, createKeyPairSignerFromBytes, createSolanaRpc, createTransactionMessage,
-  getBase64EncodedWireTransaction, isAddress, pipe, setTransactionMessageFeePayer, setTransactionMessageLifetimeUsingBlockhash,
+  appendTransactionMessageInstructions, compileTransaction, createKeyPairSignerFromBytes, createSolanaRpc, createTransactionMessage,
+  getAddressDecoder, getBase64EncodedWireTransaction, isAddress, pipe, setTransactionMessageFeePayer, setTransactionMessageLifetimeUsingBlockhash,
   type Address, type Instruction, type TransactionSigner,
 } from "@solana/kit";
 import {
@@ -34,13 +44,14 @@ import { KitDevnetChain } from "../../demo-agent/src/chain.ts";
 import { consoleSink, DecisionLog } from "../../demo-agent/src/log.ts";
 import { makeLookalikeChecker } from "../../demo-agent/src/lookalike.ts";
 import { DOCUMENTED_BASE, HttpNoventiaClient, type CheckOutcome, type NoventiaCheckClient } from "../../demo-agent/src/noventia.ts";
-import { getTransferCheckedInstruction } from "../../demo-agent/src/spl.ts";
+import { getMintToInstruction, getTransferCheckedInstruction } from "../../demo-agent/src/spl.ts";
 import { fileLedger, memoryLedger, ScheduledPayouts, type Plan } from "../src/scheduler.ts";
 
 const RPC = process.env.DEVNET_RPC ?? "https://api.devnet.solana.com";
 const CHECK_BASE = process.env.NOVENTIA_API_BASE ?? DOCUMENTED_BASE; // override with NOVENTIA_API_BASE
 const PROGRAM = "8F9a5e1k4VsgUtiT43ZbdrvrRL3Rb8ptumqmqE2aomVo" as Address; // token vault, devnet
-const MINT = "4bQz3hvP87hCc7KakcsFQWihuAGuciBJnaQTPRTEG8E4" as Address; // devnet test mint of 7 December 2026, 6 decimals
+const DEVNET_TEST_MINT = "4bQz3hvP87hCc7KakcsFQWihuAGuciBJnaQTPRTEG8E4"; // devnet test mint of 7 December 2026, 6 decimals
+const MINT = (process.env.RUN_MINT ?? DEVNET_TEST_MINT) as Address;
 const USDC_MAINNET = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" as Address; // named in the check request for pricing
 const RECIPIENT = (process.env.RUN_RECIPIENT ?? "8515XnFqwJfJ2K3Hid36HCp7coYd8VzAUtnXJkgJZmDD") as Address;
 /** Extra request headers for the check, as JSON in NOVENTIA_API_HEADERS (optional). */
@@ -52,8 +63,15 @@ const NEED = (5n + 1000n) * UNIT;
 const LIMIT = { perPayout: "1200", perPeriod: "1500", periodSeconds: 3600 };
 const CANCEL_WINDOW = 300;
 const send = process.argv.includes("--send");
+const mock = process.argv.includes("--mock-check");
 const out = (s: string) => console.log(s);
-const link = (sig: string) => `https://explorer.solana.com/tx/${sig}?cluster=devnet`;
+let cluster: "devnet" | "local" = "devnet";
+const link = (sig: string) => `https://explorer.solana.com/tx/${sig}?cluster=${cluster === "devnet" ? "devnet" : `custom&customUrl=${encodeURIComponent(RPC)}`}`;
+/** Ends the run with an explanation and no stack trace. */
+function stop(lines: string[]): never {
+  for (const l of lines) out(l);
+  process.exit(1);
+}
 
 async function fileSigner(): Promise<TransactionSigner> {
   const p = process.env.DEMO_KEYPAIR_PATH;
@@ -64,37 +82,38 @@ async function fileSigner(): Promise<TransactionSigner> {
   const bytes = new Uint8Array(raw as number[]);
   try { return await createKeyPairSignerFromBytes(bytes); } finally { bytes.fill(0); }
 }
-/** SPL Token MintTo (instruction 7): mint (writable), destination (writable), mint authority (signer). */
-function mintTo(authority: Address | TransactionSigner, destination: Address, amount: bigint): Instruction {
-  const data = new Uint8Array(9);
-  data[0] = 7;
-  new DataView(data.buffer).setBigUint64(1, amount, true);
-  const auth = typeof authority === "string" ? { address: authority, role: AccountRole.READONLY_SIGNER } : { address: authority.address, role: AccountRole.READONLY_SIGNER, signer: authority };
-  return { programAddress: TOKEN_PROGRAM_ADDRESS, data, accounts: [{ address: MINT, role: AccountRole.WRITABLE }, { address: destination, role: AccountRole.WRITABLE }, auth] } as Instruction;
-}
-
 if (/mainnet/i.test(RPC)) throw new Error("refusing a mainnet RPC URL: devnet only");
-const apiKey = send ? process.env.NOVENTIA_API_KEY ?? "" : "";
-if (send && !apiKey) throw new Error("NOVENTIA_API_KEY is not set: the live run is skipped. Nothing was sent.");
+if (!isAddress(MINT)) stop(["RUN_MINT is not an address."]);
+const apiKey = send && !mock ? process.env.NOVENTIA_API_KEY ?? "" : "";
+if (send && !mock && !apiKey) stop(["NOVENTIA_API_KEY is not set, so the live check cannot be asked. Nothing was sent.", "To run with no key add --mock-check: the verdicts are then made up on this machine and every line says so."]);
 const payer: Address | TransactionSigner = send ? await fileSigner() : ((process.env.AGENT ?? "") as Address);
 const agentAddr = typeof payer === "string" ? payer : payer.address;
-if (!isAddress(agentAddr)) throw new Error("dry run: set AGENT to the agent's public address");
+if (!isAddress(agentAddr)) stop(["Dry run: set AGENT to the agent's public address, for example AGENT=<address> node scripts/devnet-run.ts"]);
 
 const chain = new KitDevnetChain(RPC);
 await chain.assertDevnet();
+cluster = chain.cluster ?? "devnet";
 const rpc = createSolanaRpc(RPC);
 const pause = () => new Promise((r) => setTimeout(r, 600));
 out(`mode        : ${send ? "LIVE, transactions are sent on devnet" : "DRY RUN, nothing is sent, no key file and no API key are read"}`);
-out("cluster     : devnet (genesis hash matches)");
+out(`cluster     : ${cluster === "devnet" ? "devnet (genesis hash matches)" : `test validator on this machine (${RPC})`}`);
 out(`agent       : ${agentAddr}`);
 out(`recipient   : ${RECIPIENT}`);
-out(`paid token  : devnet test mint ${MINT}`);
-out(`check       : ${CHECK_BASE}/recipient`);
+out(`paid token  : test mint ${MINT}`);
+out(`check       : ${mock ? "MOCK CHECK, no request to Noventia: verdicts made up on this machine (under 1,000 tokens = allow, from 1,000 = review)" : `${CHECK_BASE}/recipient`}`);
 out(`pricing     : ${CHECK_PRICING_NOTE} (check request names ${USDC_MAINNET})`);
 out(`limit       : ${LIMIT.perPayout} per payout, ${LIMIT.perPeriod} per ${LIMIT.periodSeconds} s; cancel window ${CANCEL_WINDOW} s`);
 
-// ---- the agent's token balance; the agent is the mint authority of the test mint and mints what is missing
+// ---- the mint, the agent's token account and balance. The agent mints what is missing when it is the mint authority.
+const mintInfo = (await chain.rpc.getAccountInfo(MINT, { encoding: "base64" }).send()).value;
+const ownMint = "Make a test mint of your own and pass it as RUN_MINT:  KEYPAIR_PATH=<agent wallet file> node ../demo-agent/scripts/make-test-mint.ts   (add RPC_URL=<this RPC> when it is not http://127.0.0.1:8899)";
+if (!mintInfo) stop([`NOT ready: the mint ${MINT} does not exist on this cluster.${MINT === DEVNET_TEST_MINT && cluster === "local" ? " It is the devnet test mint; a test validator starts without it." : ""}`, ownMint, "Nothing was sent."]);
+const mintData = Uint8Array.from(Buffer.from(mintInfo.data[0], "base64"));
+if (mintInfo.owner !== TOKEN_PROGRAM_ADDRESS || mintData.length !== 82) stop([`NOT ready: ${MINT} is not a classic SPL Token mint.`, "Nothing was sent."]);
+if (mintData[44] !== DEC) stop([`NOT ready: the mint ${MINT} has ${mintData[44]} decimals; this run needs a mint with ${DEC}.`, ownMint, "Nothing was sent."]);
+const mintAuthority = new DataView(mintData.buffer).getUint32(0, true) === 1 ? getAddressDecoder().decode(mintData.subarray(4, 36)) : null;
 const agentAta = await findAssociatedTokenAddress({ owner: agentAddr, mint: MINT });
+const ataExists = (await chain.rpc.getAccountInfo(agentAta, { encoding: "base64" }).send()).value !== null;
 const bal = async (ta: Address): Promise<bigint> => {
   await pause();
   const r = await rpc.getTokenAccountBalance(ta, { commitment: "confirmed" }).send().catch(() => null);
@@ -102,8 +121,20 @@ const bal = async (ta: Address): Promise<bigint> => {
 };
 const have = await bal(agentAta);
 const missing = have >= NEED ? 0n : NEED - have;
-out(`agent holds : ${have} base units; the run needs ${NEED}; to mint first: ${missing}`);
-const mintIx = missing > 0n ? [mintTo(payer, agentAta, missing)] : [];
+out(`agent holds : ${have} base units${ataExists ? "" : " (the agent has no token account for this mint yet)"}; the run needs ${NEED}; to mint first: ${missing}`);
+if (missing > 0n && mintAuthority !== agentAddr) {
+  stop([
+    `NOT ready: the agent needs ${missing} more base units of the test token and cannot mint them.`,
+    `Only the mint authority can mint, and the mint authority of ${MINT} is ${mintAuthority ?? "nobody (minting is closed)"}. This agent is another address.`,
+    ownMint,
+    "Nothing was sent.",
+  ]);
+}
+// what has to happen before the payouts: the agent's token account (when missing) and the mint of the missing tokens
+const mintIx: Instruction[] = [];
+if (!ataExists) mintIx.push(await getCreateAssociatedTokenAccountIdempotentInstruction({ payer, owner: agentAddr, mint: MINT }));
+if (missing > 0n) mintIx.push(getMintToInstruction({ mint: MINT, destination: agentAta, authority: payer, amount: missing }));
+if (mintIx.length > 0) out(`before pay  : ${ataExists ? "" : "create the agent's token account; "}${missing > 0n ? `mint ${missing} base units` : ""}`);
 
 async function simulate(name: string, ixs: Instruction[]): Promise<boolean> {
   await pause();
@@ -129,14 +160,14 @@ const plan: Plan = {
   ],
 };
 
-/** Dry run only: verdicts ASSUMED from the documented rule, so the paths can be planned with no API key. */
+/** Dry run and --mock-check: verdicts ASSUMED from the documented rule, so the paths can be run with no API key. */
 let checks = 0;
 const assumed: NoventiaCheckClient = {
   checkRecipient: async (req): Promise<CheckOutcome> => {
     checks++;
     const large = req.mint === USDC_MAINNET && BigInt(req.amount ?? "0") >= 1000n * UNIT;
     const d = large ? "review" : "allow";
-    return { ok: true, decision: d, complete: true, reasons: [{ code: large ? "ASSUMED_large_amount_young_recipient" : "ASSUMED_no_warnings", decision: d, text: "dry run: assumed, the live check was not called" }], raw: { assumed: true } };
+    return { ok: true, decision: d, complete: true, reasons: [{ code: large ? "ASSUMED_large_amount_young_recipient" : "ASSUMED_no_warnings", decision: d, text: mock ? "MOCK CHECK: made up on this machine, no request was made to Noventia" : "dry run: assumed, the live check was not called" }], raw: { assumed: true, mock } };
   },
 };
 const countingFetch: typeof fetch = async (input, init) => {
@@ -150,7 +181,7 @@ const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 const log = new DecisionLog(consoleSink(send ? join(runDir, `decisions-${stamp}.jsonl`) : undefined), [apiKey]);
 const agent = new DemoAgent({
   chain, payer, programId: PROGRAM, mint: MINT, log,
-  noventia: send ? new HttpNoventiaClient({ apiKey, baseUrl: CHECK_BASE, timeoutMs: 20_000, headers: EXTRA, fetchImpl: countingFetch }) : assumed,
+  noventia: send && !mock ? new HttpNoventiaClient({ apiKey, baseUrl: CHECK_BASE, timeoutMs: 20_000, headers: EXTRA, fetchImpl: countingFetch }) : assumed,
   lookalike: makeLookalikeChecker({ rpcUrl: RPC, maxSignatures: 25 }),
   reviewTimerSeconds: CANCEL_WINDOW, vaults: send ? fileVaultStore(join(runDir, `vaults-${stamp}.jsonl`)) : memoryVaultStore(),
   dryRun: !send, checkPricing: { mint: USDC_MAINNET, decimals: DEC },
@@ -162,14 +193,18 @@ if (!send) {
   const probe = await fetch(`${CHECK_BASE}/recipient`, { method: "POST", headers: { "content-type": "application/json", ...EXTRA }, body: "{}" }).then((r) => r.status).catch((e) => `unreachable: ${e instanceof Error ? e.message : e}`);
   out(`check probe : HTTP ${probe} with no key (401 is expected)`);
   // 2. the plan through the agent: live lookalike check, ASSUMED verdicts, limit logic
-  const r = await sched.tick();
-  for (const i of r.items) out(`plan        : ${i.key} ${i.amount} -> ${i.outcome}${i.note ? ` (${i.note})` : ""}`);
-  const got = Object.fromEntries(r.items.map((i) => [i.key, `${i.outcome} ${i.note ?? ""}`]));
-  const planOk = /planned allow -> direct/.test(got["small#0"] ?? "") && /planned review -> vault/.test(got["large#0"] ?? "") && /^over_payout_limit/.test(got["over#0"] ?? "");
-  out(`plan check  : ${planOk ? "ok, as expected with the assumed verdicts" : "DIFFERS from the expected plan, read the lines above"}; recipient checks that the live run will make: ${checks}`);
+  let planOk = true;
+  if (!ataExists) out("plan        : not run. The agent has no token account for this mint yet, and the plan reads it. The live run creates the account first.");
+  else {
+    const r = await sched.tick();
+    for (const i of r.items) out(`plan        : ${i.key} ${i.amount} -> ${i.outcome}${i.note ? ` (${i.note})` : ""}`);
+    const got = Object.fromEntries(r.items.map((i) => [i.key, `${i.outcome} ${i.note ?? ""}`]));
+    planOk = /planned allow -> direct/.test(got["small#0"] ?? "") && /planned review -> vault/.test(got["large#0"] ?? "") && /^over_payout_limit/.test(got["over#0"] ?? "");
+    out(`plan check  : ${planOk ? "ok, as expected with the assumed verdicts" : "DIFFERS from the expected plan, read the lines above"}; recipient checks that the live run will make: ${checks}`);
+  }
   // 3. the transactions that can be simulated today
   const recipientAta = await getCreateAssociatedTokenAccountIdempotentInstruction({ payer: agentAddr, owner: RECIPIENT, mint: MINT });
-  const simA = missing > 0n ? await simulate(`mint ${missing} base units of the test token to the agent`, mintIx) : true;
+  const simA = mintIx.length > 0 ? await simulate("what the live run sends before the payouts (see the line 'before pay')", mintIx) : true;
   const simB = await simulate("small: direct transfer of 5 tokens", [...mintIx, recipientAta, getTransferCheckedInstruction({ source: agentAta, mint: MINT, destination: recipientAta.tokenAccount, authority: agentAddr, amount: 5n * UNIT, decimals: DEC })]);
   const nonce = now % 4_000_000_000;
   const [state] = await findTokenStateAddress({ programId: PROGRAM, sender: agentAddr, nonce });
@@ -184,7 +219,7 @@ if (!send) {
 
 // ---- live
 const sigs: Record<string, string> = {};
-if (missing > 0n) {
+if (mintIx.length > 0) {
   sigs.mint = await chain.send(payer, mintIx);
   out(`mint        : ${sigs.mint}   ${link(sigs.mint)}`);
 }
@@ -206,9 +241,9 @@ for (const i of r.items) {
 }
 const end = { agent: await bal(agentAta), recipient: await bal(recipientAta) };
 const checksOut: [string, boolean][] = [
-  ["small: under the limit, the check said allow, paid directly", by["small#0"]?.outcome === "paid"],
+  [`small: under the limit, the ${mock ? "MOCK check" : "check"} said allow, paid directly`, by["small#0"]?.outcome === "paid"],
   ["small: the recipient received 5 tokens", afterTick.recipient - before.recipient === 5n * UNIT],
-  ["large: the check said review, the payout went into the vault", by["large#0"]?.outcome === "in_vault"],
+  [`large: the ${mock ? "MOCK check" : "check"} said review, the payout went into the vault`, by["large#0"]?.outcome === "in_vault"],
   ["large: 1,000 tokens left the agent and did not reach the recipient", before.agent - afterTick.agent === 1005n * UNIT && afterTick.recipient - before.recipient === 5n * UNIT],
   ["large: the cancel returned the 1,000 tokens to the agent", end.agent - afterTick.agent === 1000n * UNIT && end.recipient === afterTick.recipient],
   ["over: refused by the agent's limit, nothing sent", by["over#0"]?.outcome === "over_payout_limit"],
@@ -219,5 +254,6 @@ out(`status      : ${JSON.stringify(await sched.status())}`);
 out(`signatures  : ${JSON.stringify(sigs)}`);
 out(`files       : ${runDir} (decisions, ledger, vaults for ${stamp})`);
 out(`label       : ${CHECK_PRICING_NOTE}`);
-out(checksOut.every(([, ok]) => ok) ? "RESULT: all checks passed" : "RESULT: FAILED, read the lines above; the verdicts of the live check are in the decisions file");
+if (mock) out("note        : MOCK CHECK run. The verdicts were made up on this machine; no recipient was checked.");
+out(checksOut.every(([, ok]) => ok) ? "RESULT: all checks passed" : "RESULT: FAILED, read the lines above; the verdicts of the check are in the decisions file");
 process.exit(checksOut.every(([, ok]) => ok) ? 0 : 1);

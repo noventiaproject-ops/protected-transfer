@@ -94,6 +94,9 @@ examples/demo-agent/
   src/spl.ts          TransferChecked builder, exact decimal amounts
   src/log.ts          JSON lines + readable lines, redacted
   src/cli.ts          command line
+  src/test-mint.ts    instructions for a test token of your own (no second key: the mint address comes from a seed)
+  scripts/make-test-mint.ts   makes that token on devnet or on a local test validator
+  scripts/local-signer.ts     a signer module that reads the keypair file you name in KEYPAIR_PATH
   signer.example.ts   template for YOUR signer module (only throws)
   config.example.json
   test/agent.test.ts  LiteSVM + mocked Noventia + recorded-style history
@@ -106,14 +109,14 @@ It imports the token vault builders from `../../client/src/token` and the lookal
 
 | Variable | Needed | Use |
 |---|---|---|
-| `NOVENTIA_API_KEY` | for `pay` | Your Noventia key. Read from the environment only. Sent only in the `Authorization` header. Never logged, never in a URL, never in an error. |
+| `NOVENTIA_API_KEY` | for `pay` without `--mock-check` | Your Noventia key. Read from the environment only. Sent only in the `Authorization` header. Never logged, never in a URL, never in an error. |
 | `NOVENTIA_API_BASE` | no | Override the documented base URL (e.g. a staging core you were given). |
 
 ## Config (`agent.config.json`, copy `config.example.json`)
 
 | Key | Default | Meaning |
 |---|---|---|
-| `rpcUrl` | — | A **devnet** RPC (e.g. `https://api.devnet.solana.com`). Mainnet URLs are refused. |
+| `rpcUrl` | — | A **devnet** RPC (e.g. `https://api.devnet.solana.com`), or a test validator on your machine (`http://127.0.0.1:8899`). Mainnet URLs are refused. |
 | `mint` | — | Classic SPL Token mint. Devnet USDC is `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU` per Circle's [USDC contract addresses](https://developers.circle.com/stablecoins/usdc-contract-addresses) (Solana Devnet, 6 decimals; test USDC from https://faucet.circle.com). Token-2022 mints are refused. |
 | `programId` | — | **Your** deployed `protected_transfer_token` program. Nothing is deployed by this repo; the example value is a placeholder the CLI refuses. The declared devnet id is `8F9a5e1k4VsgUtiT43ZbdrvrRL3Rb8ptumqmqE2aomVo` (`config/devnet-program-ids.json`); use it once that program is deployed and you have checked it on devnet. |
 | `reviewTimerSeconds` | 60 | Vault timer for `review` (30..86400; the program allows 1..86,400 s). `reviewTimerMinutes` is still accepted as minutes × 60 when this field is omitted. |
@@ -146,6 +149,28 @@ node src/cli.ts pay --config agent.config.json --signer-module ./signer.ts
 The agent's wallet needs devnet SOL for fees and rent and a USDC associated token account with a balance.
 `KitDevnetChain` (real RPC sending) is **not exercised by the tests**, which make no network calls.
 
+### Run without a key
+
+Run the tests without a key: `npm test`. They need no Noventia key, no wallet and no network.
+
+To try the agent itself with no Noventia key, add `--mock-check` to `pay`:
+
+```sh
+node src/cli.ts pay --config agent.config.json --dry-run --from <agent address> --mock-check
+node src/cli.ts pay --config agent.config.json --signer-module ./signer.ts --mock-check --mock-decision allow
+```
+
+The recipient check is then a **mock**. No request is made to Noventia. Every recipient gets one made-up decision:
+`review` by default (the path through the vault), or the one named in `--mock-decision allow|review|block`. The
+run starts with a line that begins with `MOCK CHECK`, every payment line shows the reason code `mock_check`, and
+the logged answer carries `"mock": true`. A mock run shows what the agent does with each decision. It says nothing
+about a recipient. The lookalike check on the agent's own history still runs for real.
+
+With no devnet SOL, run the agent on a test validator on your machine: the repository README, "Run it on your
+machine". Set `rpcUrl` to `http://127.0.0.1:8899`, `programId` to `8F9a5e1k4VsgUtiT43ZbdrvrRL3Rb8ptumqmqE2aomVo`
+and `mint` to a test mint of your own. `scripts/make-test-mint.ts` makes one (6 decimals, your wallet is the mint
+authority) and `scripts/local-signer.ts` is a signer module that reads the keypair file you name in `KEYPAIR_PATH`.
+
 ### Later: settle a vault the agent created
 
 ```sh
@@ -176,7 +201,7 @@ bash ../../scripts/build-program.sh        # if program/build/protected_transfer
 npm test && npm run typecheck
 ```
 
-13 tests, local only: the real `protected_transfer_token.so` in LiteSVM with LiteSVM's SPL Token and ATA
+17 tests, local only: the real `protected_transfer_token.so` in LiteSVM with LiteSVM's SPL Token and ATA
 programs, signature checks off, fixed test addresses, mocked Noventia HTTP (allow, review, block, 503,
 non-JSON, no verdict, unknown decision, timeout, network error), a hand-built history of the agent replayed
 offline for the lookalike check, and the global `fetch` replaced so any real network call fails the run.
@@ -190,6 +215,9 @@ offline for the lookalike check, and the global `fetch` replaced so any real net
 - cancel before the timer, reclaim after 7 days, a non-sender refused
 - dry run sends nothing; Token-2022, bad amounts, paying itself refused
 - CLI refuses without a signer, without `NOVENTIA_API_KEY`, with a mainnet URL, with the placeholder program id
+- mock check: review goes to the vault, allow is paid directly, block sends nothing, every line carries the mock label; the CLI needs no key with `--mock-check`
+- a test mint of your own: made from the wallet and a seed, minted by the wallet, used by the agent
+- the cluster check: devnet from any URL, a test validator on a localhost URL, mainnet and testnet refused
 - **the key never appears**: a distinctive fake key is used everywhere, the mocked server echoes it in a 503
   body and a network error; the last test scans every JSON and readable line written by all tests and fails
   on any occurrence (and checks `inspect`, `JSON.stringify` and `String` of the client). Removing both

@@ -93,6 +93,14 @@ The signer module is your own code and exports `getSigner()`, as in [the demo ag
 
 `tick --dry-run` runs the checks and prints what would happen. It sends nothing and writes nothing to the ledger.
 
+Run the tests without a key: `npm test`.
+
+To try `tick` with no Noventia key, add `--mock-check`. The recipient check is then a mock: no request is made to Noventia, every recipient gets one made-up decision (`review` by default, or `--mock-decision allow|review|block`), and the run and every payment line are labelled as a mock. It shows the paths of the agent and says nothing about a recipient.
+
+```
+node src/cli.ts tick --config payouts.config.json --dry-run --from <agent address> --mock-check
+```
+
 ## Owner controls: pause, revoke, action log
 
 `pause` stops the agent: every tick does nothing until `resume`, so no payout goes out and no vault payout is released by the agent. A cancel still works while the agent is paused. After `resume` the payouts that came due in the meantime go out on the next tick, inside the limit.
@@ -127,6 +135,10 @@ A devnet test token has no price, so a check that looks at the size of a payment
 With it the amount is priced as USDC for the check and paid in a devnet test token: the check request names the given mint with the same amount in token units, and the payment uses the configured `mint`. Every decision log line of such a payment carries `checkPricing` with the note "amount priced as USDC for the check, paid in a devnet test token". Leave the option out when the paid token is one the check can value.
 
 `scripts/devnet-run.ts` is one scripted devnet run that uses this option: a small payout (allow, paid directly), a 1,000 token payout to a young recipient (review, into the vault, then cancelled) and a payout above the limit (refused by the agent). Its default mode is a dry run that reads no key file and no API key and sends nothing. Start it with `AGENT=<agent address> node scripts/devnet-run.ts`.
+
+The run needs 1,005 tokens of the test mint in the agent's wallet. The default mint is the devnet test mint of 7 December 2026, and only its mint authority can mint it. For any other wallet the script stops before sending anything and says what is missing. Make a test mint of your own with `KEYPAIR_PATH=<agent wallet file> node ../demo-agent/scripts/make-test-mint.ts` and pass its address as `RUN_MINT`. The script then creates the agent's token account when it is missing and mints what the run needs.
+
+With no API key and no devnet SOL, the same script runs on a test validator on your machine with `--send --mock-check`: the repository README, "Run it on your machine". In that mode the verdicts are made up on your machine (under 1,000 tokens allow, from 1,000 review) and every line says so.
 
 ## Live devnet run, 13 December 2026
 

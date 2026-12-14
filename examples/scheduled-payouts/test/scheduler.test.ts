@@ -497,5 +497,12 @@ test("CLI refuses to send without a signer module, without the API key, and with
   assert.equal(preflight(["status", "--config", cfg(), "--from", AGENT], {}).cmd, "status");
   assert.throws(() => preflight(["revoke", "--config", cfg(), "--from", AGENT], {}), /no signer/);
   assert.equal(preflight(["revoke", "--config", cfg(), "--signer-module", "./signer.ts"], {}).sends, true);
+  // no key: --mock-check stands in for the recipient check on `tick`, and is refused elsewhere
+  const m = preflight(["tick", "--config", cfg(), "--dry-run", "--from", AGENT, "--mock-check"], {});
+  assert.deepEqual([m.mockCheck, m.mockDecision], [true, "review"]);
+  assert.equal(preflight(["tick", "--config", cfg(), "--dry-run", "--from", AGENT, "--mock-check", "--mock-decision", "block"], {}).mockDecision, "block");
+  assert.throws(() => preflight(["tick", "--config", cfg(), "--dry-run", "--from", AGENT], {}), /NOVENTIA_API_KEY is not set.*--mock-check/);
+  assert.throws(() => preflight(["tick", "--config", cfg(), "--dry-run", "--from", AGENT, "--mock-decision", "allow"], {}), /needs --mock-check/);
+  assert.throws(() => preflight(["status", "--config", cfg(), "--from", AGENT, "--mock-check"], {}), /belongs to `tick`/);
   for (const c of ["pause", "resume", "log"]) assert.equal(preflight([c, "--config", cfg(), "--from", AGENT], {}).sends, false);
 });

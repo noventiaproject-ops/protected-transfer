@@ -26,12 +26,13 @@ import type { ParsedTx } from "../../../client/src/lookalike/rpc.ts";
 import { SYSTEM_PROGRAM_ADDRESS } from "../../../client/src/sol/index.ts";
 import { TOKEN_2022_PROGRAM_ADDRESS, TOKEN_PROGRAM_ADDRESS, decodeTokenVault, findAssociatedTokenAddress } from "../../../client/src/token/index.ts";
 import { DemoAgent, memoryVaultStore, resolveReviewTimerSeconds, type PaymentResult } from "../src/agent.ts";
-import type { Chain } from "../src/chain.ts";
+import { clusterOf, DEVNET_GENESIS_HASH, isLocalRpcUrl, MAINNET_GENESIS_HASH, TESTNET_GENESIS_HASH, type Chain } from "../src/chain.ts";
 import { main, preflight, UsageError } from "../src/cli.ts";
 import { DecisionLog } from "../src/log.ts";
 import { makeLookalikeChecker, type LookalikeChecker } from "../src/lookalike.ts";
-import { HttpNoventiaClient } from "../src/noventia.ts";
+import { HttpNoventiaClient, MOCK_CHECK_NOTE, MockNoventiaClient } from "../src/noventia.ts";
 import { DEFAULT_POLICY, decide, type PolicyConfig } from "../src/policy.ts";
+import { findTestMintAddress, getTestMintInstructions } from "../src/test-mint.ts";
 
 // No real network in these tests: any use of the global fetch fails the test run.
 globalThis.fetch = (async () => { throw new Error("real network access attempted in a test"); }) as typeof fetch;
@@ -505,6 +506,92 @@ test("CLI refuses to run without a user-supplied signer, without NOVENTIA_API_KE
   }
   assert.match(writes.join(""), /no signer/);
   assert.ok(!writes.join("").includes(KEY));
+});
+
+test("mock check (no key): review -> vault, allow -> direct, block -> nothing; every log line is labelled as a mock", async () => {
+  const svm = await env();
+  const run = async (decision: "allow" | "review" | "block" | undefined, to: Address) => {
+    const cap = capture();
+    let nonce = 40;
+    const agent = new DemoAgent({
+      chain: svmChain(svm), payer: AGENT, programId: PROGRAM, mint: MINT, noventia: new MockNoventiaClient(decision), log: cap.log,
+      lookalike: historyChecker, reviewTimerSeconds: 300, vaults: memoryVaultStore(), nextNonce: () => nonce++,
+    });
+    return { r: await agent.pay(to, "1"), rec: cap.records()[0], text: cap.lines.text[0] };
+  };
+  const review = await run(undefined, REVIEW_TO);
+  assert.equal(review.r.policy.action, "vault", "the default mock decision is review");
+  assert.equal(review.r.status, "sent", review.r.error);
+  assert.equal(tbal(svm, review.r.vault!.vaultTokenAccount), 1_000_000n);
+  const allow = await run("allow", ALLOW_TO);
+  assert.equal(allow.r.policy.action, "direct");
+  assert.equal(tbal(svm, await ata(ALLOW_TO)), 1_000_000n);
+  const block = await run("block", BLOCK_TO);
+  assert.equal(block.r.status, "not_sent");
+  for (const x of [review, allow, block]) {
+    assert.equal(x.rec.noventia.reasons[0].code, "mock_check");
+    assert.equal(x.rec.noventia.reasons[0].text, MOCK_CHECK_NOTE);
+    assert.equal(x.rec.noventia.answer.mock, true);
+    assert.match(x.text, /noventia (allow|review|block) \(mock_check\)/);
+  }
+  assert.throws(() => new MockNoventiaClient("maybe" as never), /allow, review or block/);
+  // the CLI: no key is needed with --mock-check, and the flag is refused where it has no meaning
+  const dir = mkdtempSync(join(tmpdir(), "demo-agent-mock-"));
+  const cfgPath = join(dir, "agent.config.json");
+  writeFileSync(cfgPath, JSON.stringify({ rpcUrl: "https://api.devnet.solana.com", mint: MINT, programId: PROGRAM, recipients: [] }));
+  const p = preflight(["pay", "--config", cfgPath, "--dry-run", "--from", AGENT, "--mock-check"], {});
+  assert.deepEqual([p.mockCheck, p.mockDecision], [true, "review"]);
+  assert.equal(preflight(["pay", "--config", cfgPath, "--dry-run", "--from", AGENT, "--mock-check", "--mock-decision", "allow"], {}).mockDecision, "allow");
+  assert.throws(() => preflight(["pay", "--config", cfgPath, "--dry-run", "--from", AGENT], {}), /NOVENTIA_API_KEY is not set.*--mock-check/);
+  assert.throws(() => preflight(["pay", "--config", cfgPath, "--dry-run", "--from", AGENT, "--mock-decision", "allow"], {}), /needs --mock-check/);
+  assert.throws(() => preflight(["pay", "--config", cfgPath, "--dry-run", "--from", AGENT, "--mock-check", "--mock-decision", "maybe"], {}), /allow, review or block/);
+  assert.throws(() => preflight(["vaults", "--config", cfgPath, "--from", AGENT, "--mock-check"], {}), /belongs to `pay`/);
+});
+
+test("a test mint of your own: created from the wallet and a seed, 6 decimals, the wallet mints, and the agent pays with it", async () => {
+  const svm = await env();
+  const chain = svmChain(svm);
+  const mintRent = BigInt(svm.minimumBalanceForRentExemption(82n));
+  const first = await getTestMintInstructions({ wallet: AGENT, amount: 5_000_000_000n, mintRent });
+  assert.equal(first.mint, await findTestMintAddress(AGENT));
+  assert.notEqual(first.mint, await findTestMintAddress(STRANGER), "another wallet gets another mint");
+  assert.equal(first.instructions.length, 4);
+  await chain.send(AGENT, first.instructions);
+  const m = svm.getAccount(first.mint) as { exists: true; data: Uint8Array; programAddress: Address };
+  assert.equal(m.programAddress, TOKEN_PROGRAM_ADDRESS);
+  assert.equal(m.data.length, 82);
+  assert.equal(m.data[44], 6, "decimals");
+  assert.equal(getAddressDecoder().decode(m.data.subarray(4, 36)), AGENT, "the wallet is the mint authority");
+  assert.equal(new DataView(m.data.buffer, m.data.byteOffset).getUint32(46, true), 0, "no freeze authority");
+  assert.equal(tbal(svm, first.tokenAccount), 5_000_000_000n);
+  // a second run mints more into the same mint and account
+  const again = await getTestMintInstructions({ wallet: AGENT, amount: 1_000_000n, mintRent, mintExists: true });
+  assert.deepEqual([again.mint, again.tokenAccount, again.instructions.length], [first.mint, first.tokenAccount, 2]);
+  await chain.send(AGENT, again.instructions);
+  assert.equal(tbal(svm, first.tokenAccount), 5_001_000_000n);
+  // somebody else cannot mint it
+  const foreign = await getTestMintInstructions({ wallet: AGENT, amount: 1n, mintRent, mintExists: true });
+  await assert.rejects(chain.send(STRANGER, [foreign.instructions[1]].map((ix) => ({ ...ix, accounts: [ix.accounts![0], ix.accounts![1], { ...ix.accounts![2], address: STRANGER }] }))));
+  // the agent pays with it through the vault
+  const cap = capture();
+  const agent = new DemoAgent({ chain, payer: AGENT, programId: PROGRAM, mint: first.mint, noventia: new MockNoventiaClient("review"), log: cap.log, lookalike: historyChecker, reviewTimerSeconds: 300, vaults: memoryVaultStore(), nextNonce: () => 90 });
+  const r = await agent.pay(REVIEW_TO, "1000");
+  assert.equal(r.status, "sent", r.error);
+  assert.equal(tbal(svm, r.vault!.vaultTokenAccount), 1_000_000_000n);
+});
+
+test("cluster check: devnet from any URL, a test validator on this machine only, mainnet and testnet refused", () => {
+  const LOCAL_GENESIS = testAddr(0x77); // a test validator makes its own genesis hash
+  assert.equal(clusterOf("https://api.devnet.solana.com", DEVNET_GENESIS_HASH), "devnet");
+  assert.equal(clusterOf("http://127.0.0.1:8899", LOCAL_GENESIS), "local");
+  assert.equal(clusterOf("http://localhost:8899", LOCAL_GENESIS), "local");
+  assert.equal(clusterOf("http://[::1]:8899", LOCAL_GENESIS), "local");
+  assert.throws(() => clusterOf("https://rpc.example.org", LOCAL_GENESIS), /not devnet/);
+  assert.throws(() => clusterOf("http://127.0.0.1:8899", MAINNET_GENESIS_HASH), /not devnet or a local/);
+  assert.throws(() => clusterOf("http://127.0.0.1:8899", TESTNET_GENESIS_HASH), /not devnet or a local/);
+  assert.throws(() => clusterOf("https://rpc.example.org", MAINNET_GENESIS_HASH), /not devnet/);
+  assert.equal(isLocalRpcUrl("http://127.0.0.1.example.org:8899"), false);
+  assert.equal(isLocalRpcUrl("not a url"), false);
 });
 
 test("the API key never appears in any log line, error, or printed client (runs last, over everything logged above)", () => {

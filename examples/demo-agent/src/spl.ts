@@ -30,6 +30,26 @@ export function getTransferCheckedInstruction(p: {
   } as Instruction;
 }
 
+/** SPL Token `MintTo` (instruction 7): mint (w), destination (w), mint authority (signer). Classic SPL Token only. */
+export function getMintToInstruction(p: { mint: Address; destination: Address; authority: Address | TransactionSigner; amount: bigint }): Instruction {
+  if (p.amount <= 0n || p.amount > 0xffff_ffff_ffff_ffffn) throw new RangeError("amount must be a u64 > 0");
+  const data = new Uint8Array(9);
+  data[0] = 7;
+  new DataView(data.buffer).setBigUint64(1, p.amount, true);
+  const auth = p.authority;
+  return {
+    programAddress: TOKEN_PROGRAM_ADDRESS,
+    accounts: [
+      { address: p.mint, role: AccountRole.WRITABLE },
+      { address: p.destination, role: AccountRole.WRITABLE },
+      typeof auth === "string"
+        ? { address: auth, role: AccountRole.READONLY_SIGNER }
+        : { address: auth.address, role: AccountRole.READONLY_SIGNER, signer: auth },
+    ],
+    data,
+  } as Instruction;
+}
+
 /** "1.25" with 6 decimals -> 1_250_000n. Exact; rejects more decimals than the mint has. */
 export function parseUiAmount(s: string, decimals: number): bigint {
   if (!/^\d+(\.\d+)?$/.test(s)) throw new Error(`amount "${s}" is not a positive decimal number`);
