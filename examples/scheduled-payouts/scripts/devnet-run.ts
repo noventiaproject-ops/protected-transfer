@@ -95,7 +95,7 @@ await chain.assertDevnet();
 cluster = chain.cluster ?? "devnet";
 const rpc = createSolanaRpc(RPC);
 const pause = () => new Promise((r) => setTimeout(r, 600));
-out(`mode        : ${send ? "LIVE, transactions are sent on devnet" : "DRY RUN, nothing is sent, no key file and no API key are read"}`);
+out(`mode        : ${send ? "LIVE, transactions are sent to the cluster named below" : "DRY RUN, nothing is sent, no key file and no API key are read"}`);
 out(`cluster     : ${cluster === "devnet" ? "devnet (genesis hash matches)" : `test validator on this machine (${RPC})`}`);
 out(`agent       : ${agentAddr}`);
 out(`recipient   : ${RECIPIENT}`);

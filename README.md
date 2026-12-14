@@ -362,12 +362,14 @@ RECIPIENT=8515XnFqwJfJ2K3Hid36HCp7coYd8VzAUtnXJkgJZmDD     # any address other t
 - **The wallet file** is yours and is made by `solana-keygen` on your machine. Nothing in this repository creates
   a key. `local-signer.ts` reads the file named in `KEYPAIR_PATH` and keeps it in memory for the run.
 
-What was run for this block on 14 December 2026, in a `node:lts` container: the CLI install (39 s), the validator
-with both programs (answering after 2 s; `solana program dump` of both ids gave the sha256 of the built files), an
-airdrop to a fixed test address, and simulations on that validator with signature checks off of the vault create of
-step 1, of the test mint of step 2, and of the test mint with a token vault create in one transaction. Step 1 as a
-whole script, and the code of steps 2 and 3, run in the tests on LiteSVM. The signed commands of this block (the
-wallet, and steps 1 to 3 with real signatures) have not been run by us on a validator.
+What was run for this block on 14 December 2026, in a `node:lts` container (Node 26.15, Agave 4.4.2) started with
+`--security-opt seccomp=unconfined`: the CLI install (39 s), the validator with both programs (answering within
+2 s; `solana program dump` of both ids gave the sha256 of the built files), then the block as written, with a wallet
+made by `solana-keygen` inside that container and removed with it. Step 1 printed the create, the open vault, the
+cancel and `after cancel: null`. Step 2 created the mint and minted 5,000 tokens. Step 3 ended with
+`RESULT: all checks passed`: 5 tokens paid directly, 1,000 into the vault and returned by the cancel, 2,000 refused
+by the limit. The three steps took under 15 s after `npm ci` in the three folders. Step 1 as a whole script, and the code
+of steps 2 and 3, also run in the tests on LiteSVM.
 
 ### Running the examples against devnet
 
