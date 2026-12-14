@@ -79,7 +79,7 @@ Rules (`src/policy.ts`):
 | `none` | — | no change |
 | check failed (RPC error) | `toReview` | allow → review |
 
-The lookalike rule here is the client's default (same first 3 and last 3 characters). Noventia's own
+The lookalike rule here is the client's default. Noventia's own
 `look_alike_address` reason compares opening and closing characters by its own rule; both can fire, and the stricter outcome wins.
 
 ## Files
