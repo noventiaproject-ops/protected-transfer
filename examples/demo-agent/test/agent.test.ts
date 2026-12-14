@@ -14,6 +14,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { inspect } from "node:util";
 import {
   appendTransactionMessageInstructions, compileTransaction, createTransactionMessage, getAddressDecoder, getAddressEncoder,
@@ -493,8 +494,8 @@ test("CLI refuses to run without a user-supplied signer, without NOVENTIA_API_KE
   assert.throws(() => preflight(["pay", "--config", cfgPath, "--dry-run", "--from", AGENT], env0), /mainnet/);
   writeFileSync(cfgPath, JSON.stringify({ ...cfg, programId: "REPLACE_WITH_YOUR_DEPLOYED_protected_transfer_token_PROGRAM_ID" }));
   assert.throws(() => preflight(["pay", "--config", cfgPath, "--dry-run", "--from", AGENT], env0), /programId/);
-  // the shipped example config is refused until the user fills in a program id
-  assert.throws(() => preflight(["pay", "--config", new URL("../config.example.json", import.meta.url).pathname, "--dry-run", "--from", AGENT], env0), /programId/);
+  // the shipped example config names the devnet deployment and passes these checks as it is
+  assert.equal(preflight(["pay", "--config", fileURLToPath(new URL("../config.example.json", import.meta.url)), "--dry-run", "--from", AGENT], env0).cfg.programId, PROGRAM);
   // main() returns the usage exit code and prints nothing secret
   const writes: string[] = [];
   const orig = process.stderr.write.bind(process.stderr);

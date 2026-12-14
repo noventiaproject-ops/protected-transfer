@@ -1,7 +1,7 @@
 {
   "rpcUrl": "https://api.devnet.solana.com",
   "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-  "programId": "REPLACE_WITH_YOUR_DEPLOYED_protected_transfer_token_PROGRAM_ID",
+  "programId": "8F9a5e1k4VsgUtiT43ZbdrvrRL3Rb8ptumqmqE2aomVo",
   "reviewTimerSeconds": 60,
   "noventia": { "timeoutMs": 10000 },
   "policy": {

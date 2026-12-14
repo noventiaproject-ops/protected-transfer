@@ -80,7 +80,7 @@ Rules (`src/policy.ts`):
 | check failed (RPC error) | `toReview` | allow → review |
 
 The lookalike rule here is the client's default (same first 3 and last 3 characters). Noventia's own
-`look_alike_address` reason uses first 4 / last 4; both can fire, and the stricter outcome wins.
+`look_alike_address` reason compares opening and closing characters by its own rule; both can fire, and the stricter outcome wins.
 
 ## Files
 
@@ -118,7 +118,7 @@ It imports the token vault builders from `../../client/src/token` and the lookal
 |---|---|---|
 | `rpcUrl` | — | A **devnet** RPC (e.g. `https://api.devnet.solana.com`), or a test validator on your machine (`http://127.0.0.1:8899`). Mainnet URLs are refused. |
 | `mint` | — | Classic SPL Token mint. Devnet USDC is `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU` per Circle's [USDC contract addresses](https://developers.circle.com/stablecoins/usdc-contract-addresses) (Solana Devnet, 6 decimals; test USDC from https://faucet.circle.com). Token-2022 mints are refused. |
-| `programId` | — | **Your** deployed `protected_transfer_token` program. Nothing is deployed by this repo; the example value is a placeholder the CLI refuses. The declared devnet id is `8F9a5e1k4VsgUtiT43ZbdrvrRL3Rb8ptumqmqE2aomVo` (`config/devnet-program-ids.json`); use it once that program is deployed and you have checked it on devnet. |
+| `programId` | — | The `protected_transfer_token` program the agent sends to. The example config names the devnet deployment, `8F9a5e1k4VsgUtiT43ZbdrvrRL3Rb8ptumqmqE2aomVo` (`config/devnet-program-ids.json`); a test validator on your machine loads the same program at the same id. For a deployment of your own, put its id here. |
 | `reviewTimerSeconds` | 60 | Vault timer for `review` (30..86400; the program allows 1..86,400 s). `reviewTimerMinutes` is still accepted as minutes × 60 when this field is omitted. |
 | `noventia.baseUrl`, `noventia.timeoutMs` | documented base, 10000 | |
 | `policy.onCheckFailure` | `"skip"` | `"skip"` or `"review"`. |
@@ -136,7 +136,7 @@ derives, loads or stores a key.
 
 ```sh
 cd examples/demo-agent && npm install
-cp config.example.json agent.config.json         # set programId, recipients
+cp config.example.json agent.config.json         # set the recipients
 cp signer.example.ts signer.ts                   # implement getSigner() with YOUR wallet / KMS
 export NOVENTIA_API_KEY=...                      # your key; never commit it
 
@@ -214,7 +214,7 @@ offline for the lookalike check, and the global `fetch` replaced so any real net
 - lookalike: high allow → review, high review → block, medium allow → review, check failure allow → review, the real payee stays allow
 - cancel before the timer, reclaim after 7 days, a non-sender refused
 - dry run sends nothing; Token-2022, bad amounts, paying itself refused
-- CLI refuses without a signer, without `NOVENTIA_API_KEY`, with a mainnet URL, with the placeholder program id
+- CLI refuses without a signer, without `NOVENTIA_API_KEY`, with a mainnet URL, with a program id that is not an address
 - mock check: review goes to the vault, allow is paid directly, block sends nothing, every line carries the mock label; the CLI needs no key with `--mock-check`
 - a test mint of your own: made from the wallet and a seed, minted by the wallet, used by the agent
 - the cluster check: devnet from any URL, a test validator on a localhost URL, mainnet and testnet refused
