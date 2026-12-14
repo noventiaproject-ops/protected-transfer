@@ -92,6 +92,18 @@ function u64(n: bigint, what: string): bigint {
   return n;
 }
 
+/**
+ * Refuses a `rentLamports` that cannot keep a new account alive: 0 always, and anything below `minimum` when the
+ * caller passes the cluster's rent-exempt minimum. Throws `RangeError` before an instruction is built.
+ */
+export function assertRentCovers(rentLamports: bigint, minimum: bigint | undefined, what: string, how: string): void {
+  if (minimum !== undefined) u64(minimum, "rentExemptMinimum");
+  if (rentLamports === 0n) throw new RangeError(`rentLamports is 0: pass the rent-exempt minimum of the ${what}, read with ${how}`);
+  if (minimum !== undefined && rentLamports < minimum) {
+    throw new RangeError(`rentLamports ${rentLamports} is below the rent-exempt minimum ${minimum} of the ${what}; read it with ${how}`);
+  }
+}
+
 /** vault = PDA([nonce as u32 LE, sender], programId). Returns the address and its bump. */
 export async function findVaultAddress(p: { programId: Address; sender: Address; nonce: number }): Promise<readonly [Address, number]> {
   const [vault, bump] = await getProgramDerivedAddress({
@@ -113,6 +125,8 @@ export interface CreateParams {
   delaySeconds?: bigint;
   /** Rent-exempt minimum for 96 bytes; get it with `getVaultRent(rpc)`. Returned to the sender on cancel/release. */
   rentLamports: bigint;
+  /** Optional: the cluster's rent-exempt minimum for 96 bytes, when you hold it already. A smaller `rentLamports` is refused. */
+  rentExemptMinimum?: bigint;
   /**
    * Optional stricter minimum, e.g. `await getMinimumAmount(rpc)`. It can only RAISE the floor:
    * the effective minimum is `max(MIN_AMOUNT_LAMPORTS, minAmountLamports)`, so the client never
@@ -131,7 +145,7 @@ export async function getCreateInstruction(p: CreateParams): Promise<Instruction
     throw new RangeError(`amount ${p.amount} is below the minimum ${min} lamports (program minimum ${MIN_AMOUNT_LAMPORTS}; rent-exempt minimum of an empty recipient account)`);
   }
   const delaySeconds = resolveDelaySeconds(p.delaySeconds);
-  u64(p.rentLamports, "rentLamports");
+  assertRentCovers(u64(p.rentLamports, "rentLamports"), p.rentExemptMinimum, `${VAULT_SIZE}-byte vault account`, "getVaultRent(rpc)");
   if (p.amount + p.rentLamports > 0xffff_ffff_ffff_ffffn) throw new RangeError("amount + rent overflows u64");
   const [vault, bump] = await findVaultAddress({ programId: p.programId, sender, nonce: p.nonce });
 

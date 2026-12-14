@@ -285,3 +285,22 @@ test("too few accounts is rejected for create (7), cancel (5), release (5) and r
   assert.match(send(svm, STRANGER, short(rel)).err, /NotEnoughAccountKeys/);
   assert.ok(send(svm, STRANGER, rel).ok, "the full release still works afterwards");
 });
+
+test("rent: create refuses 0 and anything below the rent-exempt minimum of the state account", async () => {
+  const svm = await env();
+  const min = await getTokenStateRent(rpcOf(svm));
+  const p = { programId: PROGRAM, sender: SENDER, recipient: RECIPIENT, mint: MINT, senderTokenAccount: senderTa, nonce: 21, amount: AMOUNT, delaySeconds: 60n };
+  // the builder alone has no RPC: it refuses 0, and a smaller value when the caller passes the minimum
+  await assert.rejects(getTokenCreateInstruction({ ...p, rentLamports: 0n }), /rentLamports is 0.*getTokenStateRent/);
+  await assert.rejects(getTokenCreateInstruction({ ...p, rentLamports: min - 1n, rentExemptMinimum: min }), new RegExp(`rentLamports ${min - 1n} is below the rent-exempt minimum ${min}`));
+  assert.ok(await getTokenCreateInstruction({ ...p, rentLamports: min, rentExemptMinimum: min }));
+  // prepareTokenCreate reads the minimum from the cluster
+  assert.ok(send(svm, SENDER, await getCreateVaultTokenAccountInstruction({ programId: PROGRAM, payer: SENDER, sender: SENDER, nonce: 21, mint: MINT })).ok);
+  await assert.rejects(prepareTokenCreate(rpcOf(svm), { ...p, rentLamports: 0n }), /rentLamports is 0/);
+  await assert.rejects(prepareTokenCreate(rpcOf(svm), { ...p, rentLamports: 1n }), /below the rent-exempt minimum/);
+  await assert.rejects(prepareTokenCreate(rpcOf(svm), { ...p, rentLamports: min - 1n }), /below the rent-exempt minimum/);
+  const ix = await prepareTokenCreate(rpcOf(svm), { ...p, rentLamports: min });
+  assert.ok(send(svm, SENDER, ix).ok, "create with the minimum is accepted on chain");
+  assert.equal(tbal(svm, ix.vaultTokenAccount), AMOUNT);
+  assert.equal(lam(svm, ix.state), min);
+});

@@ -17,20 +17,71 @@ Nothing here creates, loads or stores a keypair or seed phrase.
 
 `solVault` and `tokenVault` each have `create`, `cancel`, `release`, `reclaim` and `fetch`. Every call returns the instructions to send and the accounts of the vault instruction by name, in the order the program reads them. The program ids default to the devnet deployment. The client builds instructions and reads accounts; you sign and send with your own stack.
 
-Usage, 10 lines (SOL vault; `rpc` is a `@solana/kit` RPC, `signer` your `TransactionSigner`, `sendTx` your own send function):
+Usage, 10 lines (SOL vault): lock 0.01 SOL for 300 s, read the vault, cancel it.
 
 ```ts
-import { solVault, vaultStage, parseVaultError } from "./src/vault/index.ts";
-
 const created = await solVault.create({ rpc, sender: signer, recipient, nonce: 1, amount: 10_000_000n, delaySeconds: 300n });
-await sendTx(created.instructions);                          // 0.01 SOL locked for 300 s
+console.log("create:", await sendTx(created.instructions));  // 0.01 SOL locked for 300 s
 const vault = await solVault.fetch(rpc, created.vault);      // { sender, recipient, amount, releaseAt, bump }
+console.log("vault:", created.vault, vault && { amount: vault.amount, releaseAt: vault.releaseAt, stage: vaultStage(vault, nowUnix) });
 if (vault && vaultStage(vault, nowUnix) === "open") {
-  try { await sendTx(solVault.cancel({ sender: signer, vault: created.vault }).instructions); }   // all back to the sender
-  catch (e) { const err = parseVaultError(e, "cancel"); console.error(err?.code, err?.message); }
+  try { console.log("cancel:", await sendTx(solVault.cancel({ sender: signer, vault: created.vault }).instructions)); }   // all back to the sender
+  catch (e) { const err = parseVaultError(e, "cancel"); console.error(err?.code, err?.message); process.exitCode = 1; }
 }
+console.log("after cancel:", await solVault.fetch(rpc, created.vault));   // null: the vault is closed
 // after the timer anyone can send: solVault.release({ vault: created.vault, state: vault }).instructions
 ```
+
+`rpc` is a `@solana/kit` RPC, `signer` your `TransactionSigner`, `sendTx` your own send function. One way to define them:
+
+```ts
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import {
+  address, appendTransactionMessageInstructions, createSolanaRpc, createTransactionMessage, getBase64EncodedWireTransaction,
+  getSignatureFromTransaction, pipe, setTransactionMessageFeePayerSigner, setTransactionMessageLifetimeUsingBlockhash,
+  signTransactionMessageWithSigners, type Instruction, type TransactionSigner,
+} from "@solana/kit";
+import { solVault, vaultStage, parseVaultError, getClusterTime } from "../src/vault/index.ts";
+
+const rpc = createSolanaRpc(process.env.RPC_URL ?? "http://127.0.0.1:8899");
+const signerModule = (await import(pathToFileURL(resolve(process.env.SIGNER_MODULE ?? "./signer.ts")).href)) as { getSigner(): Promise<TransactionSigner> };
+const signer = await signerModule.getSigner();
+const recipient = address(process.env.RECIPIENT ?? "");
+
+async function sendTx(instructions: Instruction[]): Promise<string> {
+  const { value: blockhash } = await rpc.getLatestBlockhash().send();
+  const message = pipe(
+    createTransactionMessage({ version: 0 }),
+    (m) => setTransactionMessageFeePayerSigner(signer, m),
+    (m) => setTransactionMessageLifetimeUsingBlockhash(blockhash, m),
+    (m) => appendTransactionMessageInstructions(instructions, m),
+  );
+  const tx = await signTransactionMessageWithSigners(message);
+  const signature = getSignatureFromTransaction(tx);
+  await rpc.sendTransaction(getBase64EncodedWireTransaction(tx), { encoding: "base64" }).send();
+  for (let i = 0; i < 60; i++) {
+    const { value } = await rpc.getSignatureStatuses([signature]).send();
+    const status = value[0];
+    if (status?.err) throw new Error(`transaction ${signature} failed: ${JSON.stringify(status.err, (_k, v) => (typeof v === "bigint" ? v.toString() : v))}`);
+    if (status?.confirmationStatus === "confirmed" || status?.confirmationStatus === "finalized") return signature;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  throw new Error(`transaction ${signature} was not confirmed within 30 s`);
+}
+const nowUnix = await getClusterTime(rpc);                   // the cluster's clock, the one the program compares against
+```
+
+Both blocks together are [`examples/vault-10-lines.ts`](examples/vault-10-lines.ts), a script you can run as it is:
+
+```sh
+RPC_URL=http://127.0.0.1:8899 SIGNER_MODULE=../examples/demo-agent/scripts/local-signer.ts KEYPAIR_PATH=<your test wallet file> \
+  RECIPIENT=<any other address> node examples/vault-10-lines.ts
+```
+
+`RPC_URL` is a cluster where both programs run at their devnet ids: devnet, or a test validator on your machine (the repository README, "Run it on your machine"). `SIGNER_MODULE` is a module that exports `getSigner()`; the one named above reads a keypair file you made yourself. The wallet needs about 0.012 SOL: the amount, the vault rent and two fees. The amount and the rent come back with the cancel.
+
+`npm test` runs this script in its own process against the compiled SOL program in LiteSVM, through a small JSON-RPC server in the test and a test signer that holds no key (`test/vault-10-lines.test.ts`). The same test checks that the two blocks above are the script's own lines. The script has not been run by us with a real signature on a validator or on devnet.
 
 The token vault has the same shape: `tokenVault.create({ rpc, sender, recipient, mint, nonce, amount })` returns two instructions (the vault token account, then create), and `tokenVault.release({ state, stored, createRecipientTokenAccount: payer })` adds the recipient's associated token account when it is missing.
 
@@ -167,6 +218,8 @@ Why: a release credits `amount` to the recipient, and a brand-new (empty) recipi
 - `minAmountLamports` **raises** the floor and cannot lower it: the effective minimum is `max(MIN_AMOUNT_LAMPORTS, minAmountLamports)`.
 - `getMinimumAmount(rpc)` returns `max(MIN_AMOUNT_LAMPORTS, getMinimumBalanceForRentExemption(0))`, in case the rate is ever raised.
 
+`rentLamports` is the rent-exempt minimum of the 96-byte vault account: `getVaultRent(rpc)`. `getCreateInstruction` refuses `0n`, and anything below `rentExemptMinimum` when you pass that value.
+
 `vault = PDA([nonce as u32 little-endian, sender], programId)`. Each `(sender, nonce)` gives one live vault. The timer is 1 to 86 400 s. On release the recipient gets `amount` and the sender gets the rent back. On cancel the sender gets everything. Reclaim also gives the sender everything. It exists so funds cannot stay locked forever if nobody releases: release is still allowed at any time after `releaseAt`, and reclaim opens 7 days later (`RECLAIM_DELAY_SECONDS`).
 
 ### Timer limits
@@ -237,7 +290,7 @@ Builders for the classic SPL Token vault program (`program/ProtectedTransfer/Tok
 | reclaim | `getTokenReclaimInstruction` | same as cancel | `[3]` | sender, when `now >= releaseAt + 7 days` |
 
 - `state = PDA([nonce as u32 LE, sender], programId)` (`findTokenStateAddress`), the same seeds the program signs with.
-- `rent` funds the **168-byte** state account: `getTokenStateRent(rpc)`.
+- `rent` funds the **168-byte** state account: `getTokenStateRent(rpc)`. The builders refuse `rentLamports: 0n`. `prepareTokenCreate` reads the minimum from the cluster and refuses anything below it; `getTokenCreateInstruction` does the same when you pass `rentExemptMinimum`.
 - The **vault token account must exist before create**: an initialized token account of `mint` owned by the state PDA, empty, with no delegate, no close authority, and not native. `getCreateVaultTokenAccountInstruction` builds an Associated Token Account `CreateIdempotent` for the state PDA (`findAssociatedTokenAddress`); send it before create, in the same or an earlier transaction.
 - The program reads decimals from the mint and moves tokens with `TransferChecked`; the data carries no decimals.
 - Settle (cancel, release, reclaim) pays tokens, then `CloseAccount` on the vault token account (its rent goes to the sender), then the state account's lamports go to the sender. Extra tokens someone pushes into the vault follow the balance: to the sender on cancel/reclaim, to the recipient on release.
@@ -262,4 +315,4 @@ getTokenReleaseInstruction({ programId, state: ix.state, mint, vaultTokenAccount
 
 `test/timer-limits.test.ts` (6 tests) covers the SDK timer limits: the default of 60 s, 30 and 86,400 accepted, 29 and 86,401 rejected by both builders, `releaseAt = cluster time + 60` on the real `protected_transfer.so` in LiteSVM, and a hand-built create with a 1 s delay that the program accepts (what a caller outside the SDK can do). The program itself is unchanged by the SDK default: it still accepts 1..86,400 s.
 
-`test/token-client.test.ts` (8 tests) loads the real `protected_transfer_token.so` into LiteSVM next to the real SPL Token and Associated Token Account programs bundled with npm `litesvm`, with **signature verification off** and fixed test addresses. Each vault token account is created through the real ATA program with `getCreateVaultTokenAccountInstruction`, and each create goes through `prepareTokenCreate`. Covered: create (PDA, bump, state layout and `fetchTokenVault` match Token.lean, tokens moved, state rent charged); cancel before the timer (tokens back, vault token account and state closed, sender lamports exact); release by a third party after the timer (tokens to the recipient, both rents to the sender, exact; early and second release rejected); cancel at the timer rejected; reclaim rejected right after the timer and 1 s before `releaseAt + 7 days`, rejected for a non-sender, accepted after (exact); wrong mint (client check, and cancel/release on chain); Token-2022 (builders, mint and account checks, and a hand-built create on chain ⇒ `IncorrectProgramId`); recipient == sender (client, and on chain ⇒ duplicate slot); too few accounts for all four instructions ⇒ `NotEnoughAccountKeys`.
+`test/token-client.test.ts` (10 tests) loads the real `protected_transfer_token.so` into LiteSVM next to the real SPL Token and Associated Token Account programs bundled with npm `litesvm`, with **signature verification off** and fixed test addresses. Each vault token account is created through the real ATA program with `getCreateVaultTokenAccountInstruction`, and each create goes through `prepareTokenCreate`. Covered: create (PDA, bump, state layout and `fetchTokenVault` match Token.lean, tokens moved, state rent charged); cancel before the timer (tokens back, vault token account and state closed, sender lamports exact); release by a third party after the timer (tokens to the recipient, both rents to the sender, exact; early and second release rejected); cancel at the timer rejected; reclaim rejected right after the timer and 1 s before `releaseAt + 7 days`, rejected for a non-sender, accepted after (exact); wrong mint (client check, and cancel/release on chain); Token-2022 (builders, mint and account checks, and a hand-built create on chain ⇒ `IncorrectProgramId`); recipient == sender (client, and on chain ⇒ duplicate slot); too few accounts for all four instructions ⇒ `NotEnoughAccountKeys`; a rent of 0 and a rent below the cluster's minimum refused by the client.

@@ -163,6 +163,9 @@ test("client-side validation mirrors the program limits", async () => {
   await assert.rejects(getCreateInstruction({ ...base, recipient: SENDER }), /recipient/);
   await assert.rejects(getCreateInstruction({ ...base, nonce: -1 }), /nonce/);
   await assert.rejects(getCreateInstruction({ ...base, amount: 2n ** 64n - 1n, rentLamports: 2n }), /overflow/);
+  await assert.rejects(getCreateInstruction({ ...base, rentLamports: 0n }), /rentLamports is 0.*getVaultRent/);
+  await assert.rejects(getCreateInstruction({ ...base, rentLamports: 999n, rentExemptMinimum: 1000n }), /rentLamports 999 is below the rent-exempt minimum 1000/);
+  assert.ok(await getCreateInstruction({ ...base, rentLamports: 1000n, rentExemptMinimum: 1000n }));
 });
 
 test("no keypair needed: plain addresses work, and a caller-supplied signer is attached to the sender meta", async () => {

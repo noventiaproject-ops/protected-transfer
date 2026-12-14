@@ -32,7 +32,7 @@ import {
   type Instruction,
   type TransactionSigner,
 } from "@solana/kit";
-import { OP, RECLAIM_DELAY_SECONDS, resolveDelaySeconds, SYSTEM_PROGRAM_ADDRESS, type AddressOrSigner } from "../sol/index.ts";
+import { assertRentCovers, OP, RECLAIM_DELAY_SECONDS, resolveDelaySeconds, SYSTEM_PROGRAM_ADDRESS, type AddressOrSigner } from "../sol/index.ts";
 
 export const TOKEN_PROGRAM_ADDRESS = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA" as Address;
 export const TOKEN_2022_PROGRAM_ADDRESS = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb" as Address;
@@ -141,6 +141,8 @@ export interface TokenCreateParams {
   delaySeconds?: bigint;
   /** Rent-exempt minimum for the 168-byte state account: `getTokenStateRent(rpc)`. Goes back to the sender on settle. */
   rentLamports: bigint;
+  /** Optional: the cluster's rent-exempt minimum for 168 bytes, when you hold it already. A smaller `rentLamports` is refused. */
+  rentExemptMinimum?: bigint;
   /** Optional; anything other than classic SPL Token is rejected. */
   tokenProgram?: Address;
 }
@@ -150,7 +152,7 @@ export async function getTokenCreateInstruction(p: TokenCreateParams): Promise<I
   if (sender === p.recipient) throw new Error("recipient must differ from sender");
   if (u64(p.amount, "amount") === 0n) throw new RangeError("amount must be > 0");
   const delaySeconds = resolveDelaySeconds(p.delaySeconds);
-  u64(p.rentLamports, "rentLamports");
+  assertRentCovers(u64(p.rentLamports, "rentLamports"), p.rentExemptMinimum, `${TOKEN_STATE_SIZE}-byte state account`, "getTokenStateRent(rpc)");
   const tokenMeta = classicOnly(p.tokenProgram);
   const [state, bump] = await findTokenStateAddress({ programId: p.programId, sender, nonce: p.nonce });
   const vaultTokenAccount = p.vaultTokenAccount ?? (await findAssociatedTokenAddress({ owner: state, mint: p.mint }));
@@ -321,9 +323,10 @@ export async function checkClassicTokenAccount(
 /**
  * Read the accounts first and refuse anything the program would refuse: Token-2022 or foreign mint /
  * accounts, wrong mint or owner, a non-empty vault, a vault with a delegate, close authority or native
- * flag, or a sender balance below `amount`. Then build the create instruction.
+ * flag, or a sender balance below `amount`. It also reads the cluster's rent-exempt minimum for the state
+ * account and refuses a smaller `rentLamports`. Then build the create instruction.
  */
-export async function prepareTokenCreate(rpc: Pick<TokenRpc, "getAccountInfo">, p: TokenCreateParams) {
+export async function prepareTokenCreate(rpc: Pick<TokenRpc, "getAccountInfo" | "getMinimumBalanceForRentExemption">, p: TokenCreateParams) {
   const ix = await getTokenCreateInstruction(p);
   const decimals = await checkClassicMint(rpc, p.mint);
   const s = await checkClassicTokenAccount(rpc, { tokenAccount: p.senderTokenAccount, mint: p.mint, owner: addr(p.sender), what: "sender token account" });
@@ -334,5 +337,6 @@ export async function prepareTokenCreate(rpc: Pick<TokenRpc, "getAccountInfo">, 
   if (vd.getUint32(72, true) !== 0) throw new Error("vault token account must have no delegate");
   if (vd.getUint32(109, true) !== 0) throw new Error("vault token account must not be native (wrapped SOL)");
   if (vd.getUint32(129, true) !== 0) throw new Error("vault token account must have no close authority");
+  assertRentCovers(p.rentLamports, await getTokenStateRent(rpc), `${TOKEN_STATE_SIZE}-byte state account`, "getTokenStateRent(rpc)");
   return { ...ix, decimals };
 }
