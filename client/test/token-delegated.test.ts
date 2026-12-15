@@ -6,10 +6,11 @@
  * bundled with LiteSVM. Signature verification is off, every address is a fixed test address (repeated bytes,
  * nobody holds a key). Approve and Revoke are the real SPL Token instructions.
  *
- * Test 9 is an upgrade rehearsal: vaults created by the build that runs on devnet since 5 December 2026
- * are closed by this build. Test 10 is the way back: vaults created by this build are closed by that earlier
- * build. Both need that earlier .so at program/build/deployed/protected_transfer_token.so
- * (or at DEPLOYED_TOKEN_SO) and check its SHA-256 against the value recorded in docs/lean-verify.md.
+ * Test 9 is an upgrade rehearsal: vaults created by the earlier token build of 5 December 2026 (the one devnet
+ * ran until 14 December 2026) are closed by this build. Test 10 is the way back: vaults created by this build are
+ * closed by that earlier build. Both need that earlier .so at program/build/deployed/protected_transfer_token.so
+ * (or at DEPLOYED_TOKEN_SO) and check its SHA-256 against the value recorded in docs/lean-verify.md. The file is
+ * not in git. On a clone without it the two tests are skipped with a message; see client/README.md.
  */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -32,6 +33,7 @@ const SO = new URL("../../program/build/protected_transfer_token.so", import.met
 const DEPLOYED_SO = process.env.DEPLOYED_TOKEN_SO ?? new URL("../../program/build/deployed/protected_transfer_token.so", import.meta.url);
 /** docs/lean-verify.md: `sha256sum` of the token program file that devnet runs since 5 December 2026. */
 const DEPLOYED_SHA256 = "eb5ad11f166eaf53edcd68101ebaa5497ffa2b626d1466ac798f6a4210705913";
+const EARLIER_BUILD_MISSING = "the earlier token build of 5 Dec 2026, eb5ad11f…, is missing; see client/README.md";
 const testAddr = (b: number) => getAddressDecoder().decode(new Uint8Array(32).fill(b));
 const IDS = JSON.parse(readFileSync(new URL("../../config/devnet-program-ids.json", import.meta.url), "utf8")) as { tokenProgram: string };
 const PROGRAM = IDS.tokenProgram as Address;
@@ -359,8 +361,8 @@ test("8. op 0 next to op 4: a sender-signed create still works, and both kinds o
   assert.equal(tbal(svm, recipientTa), 2n * UNIT + AMOUNT);
 });
 
-test("9. upgrade rehearsal: vaults created by the build on devnet are cancelled, released and reclaimed by this build", async () => {
-  if (!existsSync(DEPLOYED_SO)) throw new Error(`${String(DEPLOYED_SO)} missing: this test needs the token program file that devnet runs (docs/lean-verify.md)`);
+test("9. upgrade rehearsal: vaults created by the earlier build of 5 December 2026 are cancelled, released and reclaimed by this build", async (t) => {
+  if (!existsSync(DEPLOYED_SO)) { t.skip(EARLIER_BUILD_MISSING); return; }
   const oldBytes = readFileSync(DEPLOYED_SO);
   assert.equal(createHash("sha256").update(oldBytes).digest("hex"), DEPLOYED_SHA256, "the earlier build is the one recorded in docs/lean-verify.md");
   assert.notEqual(createHash("sha256").update(readFileSync(SO)).digest("hex"), DEPLOYED_SHA256, "the build under test is a different file");
@@ -402,8 +404,8 @@ test("9. upgrade rehearsal: vaults created by the build on devnet are cancelled,
   assert.equal((await fetchTokenVault(rpcOf(svm), PROGRAM, v.state))?.sender, OWNER);
 });
 
-test("10. rollback rehearsal: vaults created by this build, by op 0 and by op 4, are cancelled, released and reclaimed by the build on devnet", async () => {
-  if (!existsSync(DEPLOYED_SO)) throw new Error(`${String(DEPLOYED_SO)} missing: this test needs the token program file that devnet runs (docs/lean-verify.md)`);
+test("10. rollback rehearsal: vaults created by this build, by op 0 and by op 4, are cancelled, released and reclaimed by the earlier build of 5 December 2026", async (t) => {
+  if (!existsSync(DEPLOYED_SO)) { t.skip(EARLIER_BUILD_MISSING); return; }
   const oldBytes = readFileSync(DEPLOYED_SO);
   assert.equal(createHash("sha256").update(oldBytes).digest("hex"), DEPLOYED_SHA256, "the earlier build is the one recorded in docs/lean-verify.md");
   const svm = await env();
