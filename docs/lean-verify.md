@@ -35,3 +35,13 @@ scripts/lean-verify-devnet.sh fallback   # Solana CLI only: dump from devnet and
 ```
 
 Needs Docker for `build` and `check`, and Linux or WSL2.
+
+`fallback` needs a default keypair file for the Solana CLI, although it signs nothing and sends nothing. On a machine
+with no `~/.config/solana/id.json`, `solana program show` stops with `No default signer found` (seen with Agave 4.4.2
+on 15 December 2026; `solana program dump` ran without the file). Make a throwaway one that holds no funds, then run
+the step:
+
+```sh
+solana-keygen new --no-bip39-passphrase -o ~/.config/solana/id.json
+scripts/lean-verify-devnet.sh fallback
+```

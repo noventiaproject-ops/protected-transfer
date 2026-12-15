@@ -97,6 +97,8 @@ examples/demo-agent/
   src/test-mint.ts    instructions for a test token of your own (no second key: the mint address comes from a seed)
   scripts/make-test-mint.ts   makes that token on devnet or on a local test validator
   scripts/local-signer.ts     a signer module that reads the keypair file you name in KEYPAIR_PATH
+  scripts/sol-full-cycle.ts   a SOL vault from start to end: create, wait for the timer, release, with the balances
+  scripts/delegate-create.ts  create by a delegate (op 4) on a local test validator: approve, create, cancel by the owner
   signer.example.ts   template for YOUR signer module (only throws)
   config.example.json
   test/agent.test.ts  LiteSVM + mocked Noventia + recorded-style history

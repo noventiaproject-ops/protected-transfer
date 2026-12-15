@@ -1,5 +1,8 @@
 # Noventia protected transfer
 
+**Start here: the [Quickstart](#quickstart)** takes a fresh clone to a vault created and released on your own machine,
+with no devnet SOL and no API key.
+
 Noventia starts on Solana. This repository holds two on-chain programs that make a payment reversible for a short
 time: the sender locks funds in a vault with a timer, can cancel before the timer ends, and anyone can pay the
 funds out to the recipient after it ends. The programs are written in Lean 4, compiled to sBPF with
@@ -354,6 +357,14 @@ RECIPIENT=8515XnFqwJfJ2K3Hid36HCp7coYd8VzAUtnXJkgJZmDD     # any address other t
 # 3. the scripted payouts run with a mock check: one payout paid directly, one into the vault and cancelled, one refused
 (cd examples/scheduled-payouts && DEVNET_RPC=$RPC_URL RUN_MINT=<the mint address> DEMO_KEYPAIR_PATH=$KEYPAIR_PATH \
   node scripts/devnet-run.ts --send --mock-check)
+
+# 4. a SOL vault from start to end: create, wait 30 s for the timer, release; it prints the balances before and after
+(cd examples/demo-agent && RECIPIENT=$RECIPIENT node scripts/sol-full-cycle.ts)
+
+# 5. create by a delegate (op 4): a second throwaway wallet is the delegate; the owner approves it, it creates the vault, the owner cancels
+solana-keygen new --no-bip39-passphrase -o ~/pt-local-delegate.json
+solana airdrop 1 "$(solana-keygen pubkey ~/pt-local-delegate.json)" -u http://127.0.0.1:8899
+(cd examples/demo-agent && DELEGATE_KEYPAIR_PATH=~/pt-local-delegate.json RECIPIENT=$RECIPIENT node scripts/delegate-create.ts)
 ```
 
 - **Mock check.** With `--mock-check` no request goes to Noventia. The verdicts are made up on your machine, and
@@ -375,6 +386,14 @@ cancel and `after cancel: null`. Step 2 created the mint and minted 5,000 tokens
 `RESULT: all checks passed`: 5 tokens paid directly, 1,000 into the vault and returned by the cancel, 2,000 refused
 by the limit. The three steps took under 15 s after `npm ci` in the three folders. Step 1 as a whole script, and the code
 of steps 2 and 3, also run in the tests on LiteSVM.
+
+Steps 4 and 5 were run on 15 December 2026 in the same kind of container, with two wallets made by `solana-keygen`
+inside it and removed with it. Step 4 printed the create, the vault holding 0.01 SOL plus its rent, six lines of
+waiting, the release, and the balances after: 0.01 SOL with the recipient and the rent back with the sender; 35 s in
+all. Step 5 printed the approve signed by the owner, the create signed by the delegate, a vault that records the
+owner as its sender, the cancel signed by the owner, and 5,000 tokens with the owner again, together with the rent
+the delegate paid; 8 s in all. Step 4 also runs against devnet with `RPC_URL=https://api.devnet.solana.com` and a
+wallet that holds devnet SOL; that was not run that day.
 
 ### Running the examples against devnet
 
