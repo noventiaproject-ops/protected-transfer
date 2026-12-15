@@ -204,7 +204,7 @@ inputs are produced or about what happens to the outputs.
 
 ### Tested
 
-- **LiteSVM, compiled programs.** 44 tests of the SOL program (`program/tests/src/main.rs`) and 54 tests of the token
+- **LiteSVM, compiled programs.** 44 tests of the SOL program (`program/tests/src/main.rs`) and 55 tests of the token
   program (`program/tests/src/bin/token.rs`), run against the built `.so` files, the token ones with the SPL Token
   program bundled in LiteSVM. They cover the account checks, wrong signer, wrong recipient, wrong mint, duplicate
   account slots, the timer boundaries, reclaim after 7 days, Token-2022 rejection and the declared program id.
@@ -250,8 +250,8 @@ Neither proven nor tested, or tested in part:
   token transfers, the close of the vault token account and the checks around them are tested, not proven.
 - `create` has no theorem and is outside the differential test.
 - One reclaim has run on devnet, of a SOL vault (section "Devnet run of 7 December 2026"). No token reclaim has run there.
-- A vault token account frozen by the mint's freeze authority, a closed recipient token account, a `rent` argument
-  below the rent-exempt minimum, and vaults at a non-canonical bump are untested.
+- A closed recipient token account and vaults at a non-canonical bump are untested. A frozen vault token account and
+  a `rent` argument below the rent-exempt minimum are tested for create by a delegate (docs/op4-threat-review.md).
 - No fuzzing of the handlers or of account inputs, and no compute budget stress test.
 - No third-party audit. Nothing is deployed on mainnet.
 
@@ -454,11 +454,11 @@ Expected `sha256` of the built programs (REVIEW.md §0 is the reference the scri
 <!-- readme-build-hashes:begin -->
 ```
 b7a9b8e9bae50b3fbe27bc9205c8a0d19e8cb1b3e925dcb9d735bdd78ab62ec9  protected_transfer.so        (7,016 bytes)
-c30d809b62751596af0f6d14da1e62808504821e047de62c33e44007b3c1f57f  protected_transfer_token.so  (11,992 bytes)
+335c22951ca6fa1aaf32b976fda75c79321787e57b88bc0c14dd0dfa55c21f58  protected_transfer_token.so  (12,032 bytes)
 ```
 <!-- readme-build-hashes:end -->
 
-The token line is the build of 12 December 2026 (create by a delegate, op 4). Devnet runs it since the in-place upgrade of 14 December 2026 (slot 533103381).
+The token line is the build of 15 December 2026: the build of 12 December 2026 (create by a delegate, op 4) with one more check at create, which refuses a create that would leave the state address with 0 lamports (REVIEW.md §2.7). It was built and tested locally. Devnet runs the build of 12 December 2026 (`c30d809b…f57f`, 11,992 bytes) since the in-place upgrade of 14 December 2026 (slot 533103381).
 Before that devnet ran the token build of 5 December 2026 (`eb5ad11f…5913`, 11,512 bytes).
 
 `program/build/base/` holds the lean-svm output alone (the code that runs); `program/build/` holds the files with the

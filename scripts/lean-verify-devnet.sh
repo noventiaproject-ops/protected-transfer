@@ -25,7 +25,7 @@ set -euo pipefail
 
 # ---- fixed facts ---------------------------------------------------------------------------------------
 # git object ids of the program sources the two builds recorded in REVIEW.md were made from (git rev-parse HEAD:<path>)
-SOURCES="5786b9917eb5548c47034d4290cf2bc0dc36d16b:program/ProtectedTransfer
+SOURCES="0b7ca154a9c3df233f020e3eb977283c6ead28da:program/ProtectedTransfer
 3b0cdc0516b031557aec5106fa79f915ba19ae2a:program/ProtectedTransfer.lean
 3f5a8c293dddf3d216f7af4370a75fcad739257d:program/Axioms.lean
 00f848359b1cdaf7c12cd6b7acc5b4364752e154:program/lean-toolchain

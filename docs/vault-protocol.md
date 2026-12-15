@@ -144,7 +144,7 @@ To list the live vaults of a sender, call `getProgramAccounts` with a `dataSize`
 
 ## Token vault instructions
 
-Same tags and the same 32 byte `create` data layout as the SOL vault. Here `amount` is in the token's base units and `rent` is the rent-exempt minimum for the 168 byte state account. There is no minimum amount other than `amount > 0`.
+Same tags and the same 32 byte `create` data layout as the SOL vault. Here `amount` is in the token's base units and `rent` is the rent-exempt minimum for the 168 byte state account. From the token build of 15 December 2026 the program refuses a create that would leave the state address with 0 lamports (`AccountNotRentExempt`); the runtime refuses a balance from 1 lamport up to the minimum less one. Lamports already at the state address count. There is no minimum amount other than `amount > 0`.
 
 ### create (tag 0)
 
@@ -251,7 +251,7 @@ What a user pays:
 - The network transaction fee.
 - Rent for the vault account (and for the vault token account in the token vault). It is locked while the vault is live and returns to the sender when the vault closes, whatever the outcome.
 
-Compute units measured in LiteSVM against the deployed builds: SOL create 3,970, cancel 353, release 400; token create 5,603, cancel 3,161, release 3,129. A create that goes through a calling program's CPI measured 5,299 for the whole transaction in the example under `examples/cpi-caller`.
+Compute units measured in LiteSVM against the builds recorded in REVIEW.md §0: SOL create 3,970, cancel 353, release 400; token create 5,634, cancel 3,161, release 3,129. A create that goes through a calling program's CPI measured 5,299 for the whole transaction in the example under `examples/cpi-caller`.
 
 ## Errors
 
@@ -306,13 +306,13 @@ The full statement is in the [README](../README.md#what-is-proven-what-is-tested
 | Layer | Status |
 | --- | --- |
 | The payout rules: who can cancel, release and reclaim, when, and how the vault balance is split (`payoutStep`) | Proven in Lean at model level: 13 theorems, checked by the Lean kernel on every build. |
-| The instruction handlers: account checks, how the sender flag is computed, where the two shares are credited, `create`, all token transfers | Tested, with no proof. 44 SOL tests and 54 token tests run the compiled programs in LiteSVM. A differential test compared the Lean definition with the compiled programs on 271,135 cases with 0 mismatches. |
+| The instruction handlers: account checks, how the sender flag is computed, where the two shares are credited, `create`, all token transfers | Tested, with no proof. 44 SOL tests and 55 token tests run the compiled programs in LiteSVM. A differential test compared the Lean definition with the compiled programs on 271,135 cases with 0 mismatches. |
 | Devnet | Create with cancel and create with release ran for both programs. A SOL reclaim ran on devnet on 14 December 2026; a token reclaim has not run there. A release sent by a wallet other than the sender was confirmed by simulation against devnet and by the LiteSVM tests; the release transactions recorded so far were sent by the sender's wallet. |
 | Calling through CPI | Tested in LiteSVM with the example program. Not run on a validator or on devnet. |
 | The compiler from Lean to sBPF, the Lean kernel, the Solana runtime, the System and SPL Token programs | Trusted. |
 | The upgrade authority | Trusted. The holder of that key can replace the code of both programs. |
 
-Known gaps, in addition to the list in the README: a `rent` argument below the rent-exempt minimum, a vault at a non-canonical bump, a second `create` at the address of a closed vault, a frozen vault token account and a closed recipient token account are untested.
+Known gaps, in addition to the list in the README: a vault at a non-canonical bump, a second `create` at the address of a closed vault, a frozen vault token account and a closed recipient token account are untested.
 
 ## Versioning
 

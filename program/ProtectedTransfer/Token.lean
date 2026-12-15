@@ -4,7 +4,7 @@
   ProtectedTransfer.Token — the same protected transfer for an SPL token (e.g. devnet USDC),
   using lean-svm's `tokenTransferChecked` / `tokenTransferCheckedSigned` CPIs (LeanSVM/CPI.lean).
   Classic SPL Token only (`TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA`); Token-2022 is rejected by
-  `checkTokenProg` and by the token-account owner checks. Feasibility sketch: NOT audited, NOT deployed.
+  `checkTokenProg` and by the token-account owner checks. Not audited. Runs on devnet.
 
   Cancel and release both end with: pay tokens out (cancel: all to the sender's token account;
   release: all to the recipient's token account), then `CloseAccount` on the vault token account
@@ -149,6 +149,7 @@ abbrev taCloseTag : UInt64 := 129
   let now ← readUnixTime
   let releaseAt ← checkedAdd64 now delay
   systemTransfer sysProg authority st rent
+  SolanaM.require ((← AccountView.lamports st) > 0) Err.accountNotRentExempt -- 0 lamports: the runtime would drop the state and strand the tokens
   systemAllocateSigned sysProg st tSize nonce (AccountView.keyPtr owner) bump
   systemAssignSigned sysProg st progId nonce (AccountView.keyPtr owner) bump
   -- authorised by the signer flag of `authority`: the owner of `senderTa` (op 0) or its SPL delegate (op 4)

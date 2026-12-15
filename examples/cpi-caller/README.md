@@ -114,7 +114,7 @@ The example checks that the callee is the token vault program at its published a
 
 ### What was run
 
-Six tests in [test/cpi-token.test.mjs](test/cpi-token.test.mjs) run the example program and the token vault build with op 4 (`protected_transfer_token.so`, sha256 `c30d809b62751596af0f6d14da1e62808504821e047de62c33e44007b3c1f57f`) in LiteSVM, with the SPL Token and Associated Token Account programs that LiteSVM bundles. `Approve` and `Revoke` are the real SPL Token instructions.
+Six tests in [test/cpi-token.test.mjs](test/cpi-token.test.mjs) run the example program and the token vault build of 15 December 2026 (`protected_transfer_token.so`, sha256 `335c22951ca6fa1aaf32b976fda75c79321787e57b88bc0c14dd0dfa55c21f58`) in LiteSVM, with the SPL Token and Associated Token Account programs that LiteSVM bundles. `Approve` and `Revoke` are the real SPL Token instructions.
 
 | Test | Result |
 | --- | --- |
@@ -125,7 +125,7 @@ Six tests in [test/cpi-token.test.mjs](test/cpi-token.test.mjs) run the example 
 | Refused without the operator's signature, for another operator's PDA, and for another operator that names the approved PDA | pass |
 | Refused for another callee, for an inner instruction other than op 4, and for a PDA without lamports | pass |
 
-Compute units measured in that run: vault token account plus create through CPI in one transaction 22,322; direct cancel by the user 3,161; direct release 3,129.
+Compute units measured in that run: vault token account plus create through CPI in one transaction 22,324; direct cancel by the user 3,161; direct release 3,129.
 
 Not run: a validator, and any devnet transaction. Signature verification is off in LiteSVM; the PDA's signature comes from the runtime's own seed check in both harnesses.
 

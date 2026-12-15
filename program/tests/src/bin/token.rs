@@ -200,6 +200,10 @@ fn main() {
         let other = mk_mint(&mut e, 6);
         let res = tx!(e, &t.s, create_ix_with(&e, &t, 3, &other, &t.sta, &t.vta, tok(), amt, 120));
         check("token_create_mint_mismatch_rejected_before_transfer_checked", res.is_err() && tbal(&e, &t.sta) == 100_000_000, format!("{:?}", res));
+        // a rent argument of 0 with nothing at the state address: refused by the program (AccountNotRentExempt), nothing moves
+        let mut ix = create_ix(&e, &t, 3, &t.vta, amt, 120); ix.data[24..32].copy_from_slice(&0u64.to_le_bytes());
+        let res = tx!(e, &t.s, ix);
+        check("token_create_rent_zero_rejected", matches!(&res, Err(m) if m.contains("AccountNotRentExempt")) && tbal(&e, &t.sta) == 100_000_000 && tbal(&e, &t.vta) == 0 && e.svm.get_account(&t.st).map(|x| x.lamports).unwrap_or(0) == 0, format!("{:?}", res));
         let res = tx!(e, &t.s, create_ix_with(&e, &t, 3, &t.mint, &t.sta, &t.vta, tok22(), amt, 120));
         check("token_create_with_token2022_program_rejected", res.is_err(), format!("{:?}", res));
         let sta22 = mk_ta_of(&mut e, &t.mint, &t.s, 100_000_000, tok22());
