@@ -119,6 +119,25 @@ Vault left open for a reclaim: [`7Phub11A1bcJzD84XSCULBvzRVTwL3QTnjKWcBLYDKvM`](
 that. The sender reclaimed it on 14 December 2026 in [`2vuZdjeWcTnLdCaStsaaFkqARJBwSN8bwFTzUs4u7xCK1qQZLe3UgxyeLtUYA5pm4LdStpCttcf2VS65bFrHUBZE`](https://explorer.solana.com/tx/2vuZdjeWcTnLdCaStsaaFkqARJBwSN8bwFTzUs4u7xCK1qQZLe3UgxyeLtUYA5pm4LdStpCttcf2VS65bFrHUBZE?cluster=devnet): the sender
 received everything the vault held less the fee, the recipient received nothing, the vault is closed.
 
+## Devnet runs of 15 December 2026
+
+Run by the Noventia team on devnet on 15 December 2026, on the token build with create by a delegate (op 4). Both runs
+used test tokens and a made up recipient. In both the recipient check asked for a review, so the payment went into a
+vault, and the owner cancelled it inside the cancel window.
+
+Scheduled payouts by an agent key that holds a token approval of the owner (delegate):
+
+- create by the delegate, 1,000 test tokens into vault [`7UXRJWYwdDBzfZTYjj6XGFwLPknpUU5cYVQkHSY9kMgT`](https://explorer.solana.com/address/7UXRJWYwdDBzfZTYjj6XGFwLPknpUU5cYVQkHSY9kMgT?cluster=devnet): [`5FXbcb1WVVuDFUfAwwV93RiXGfbLCd8v6sHcq2BUbYuotcp6aB92MQPcMkfAsjVQRqFjtMGYtkQPRbEKfi3yrcQy`](https://explorer.solana.com/tx/5FXbcb1WVVuDFUfAwwV93RiXGfbLCd8v6sHcq2BUbYuotcp6aB92MQPcMkfAsjVQRqFjtMGYtkQPRbEKfi3yrcQy?cluster=devnet)
+- cancel signed by the owner: [`4uakwGwfhjFPhY8t4cJ8nQKdrfvuQuFA44uXxDRebpFYgAEdymaDk1it9gxZnT1DrH25wFyRHMJ9QuQrCUhUNUcS`](https://explorer.solana.com/tx/4uakwGwfhjFPhY8t4cJ8nQKdrfvuQuFA44uXxDRebpFYgAEdymaDk1it9gxZnT1DrH25wFyRHMJ9QuQrCUhUNUcS?cluster=devnet). The 1,000 tokens returned to the owner's token account.
+- revoke of the approval signed by the owner: [`42gYNf4q1rjV7YL5cdhHByX8QeyKMSAfjZdymKXCEhWJ4NiwRYei4uwttV7WLvrhkBYpsa2iLJJyN8Nk5obhB8hi`](https://explorer.solana.com/tx/42gYNf4q1rjV7YL5cdhHByX8QeyKMSAfjZdymKXCEhWJ4NiwRYei4uwttV7WLvrhkBYpsa2iLJJyN8Nk5obhB8hi?cluster=devnet). A transfer by the agent key simulated after it was refused by the SPL Token program.
+
+One payment request handled by a payment service built on the same client:
+
+- create, 2 test tokens into vault [`CnxybUiGyukn8jXJziv9gHAZKUNHXUUQmEbjRKSQrhuZ`](https://explorer.solana.com/address/CnxybUiGyukn8jXJziv9gHAZKUNHXUUQmEbjRKSQrhuZ?cluster=devnet): [`ydQg4r3FY8zF2be7haEQrM5ZYGGYCNNVJrS47nK11YqFq4tmcgpp71vo1vS7o8Ut3VGt4o8cMvGm7WGwiTxHQ6t`](https://explorer.solana.com/tx/ydQg4r3FY8zF2be7haEQrM5ZYGGYCNNVJrS47nK11YqFq4tmcgpp71vo1vS7o8Ut3VGt4o8cMvGm7WGwiTxHQ6t?cluster=devnet)
+- cancel: [`5cDKEehyKNYusmqZwzMxfDnsN2FYG3kU6JgmWY1P7uRAtjutPKLeHk63jCF6NQa9kX98ntEaLUbhrrCqKvW8qbqE`](https://explorer.solana.com/tx/5cDKEehyKNYusmqZwzMxfDnsN2FYG3kU6JgmWY1P7uRAtjutPKLeHk63jCF6NQa9kX98ntEaLUbhrrCqKvW8qbqE?cluster=devnet). The 2 tokens returned to the wallet that paid.
+
+After each cancel the vault was closed.
+
 ## What is proven, what is tested, what is trusted
 
 Short version: the Lean proofs are about one Lean function, `payoutStep`. No proof in this repository is about the
