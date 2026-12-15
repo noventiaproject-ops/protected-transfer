@@ -2,7 +2,7 @@
 
 Status: a review by the authors of their own code, written on 2 December 2026. No third party has looked at it. On 2 December 2026 both programs were deployed to the devnet ids and read back from the public devnet RPC; the hashes are in REVIEW.md §0. The programs' `maxDelay` is 86,400 s. The SDK default timer is 60 s (SDK range 30–86,400 s), which the program does not see.
 
-Update of 12 December 2026: the token program gained create by a delegate (op 4, row K1b). That token build is recorded in REVIEW.md §0, was tested locally. Update of 14 December 2026: devnet runs that token build since the upgrade in slot 533103381; create by a delegate was simulated there with real accounts, and no signed create by a delegate has been sent there by us yet. `T:` and `V:` line numbers were moved to this commit. The SOL program is unchanged.
+Update of 12 December 2026: the token program gained create by a delegate (op 4, row K1b). That token build is recorded in REVIEW.md §0, was tested locally. Update of 14 December 2026: devnet runs that token build since the upgrade in slot 533103381; create by a delegate was simulated there with real accounts, and on 15 December 2026 a signed create by a delegate was sent there and cancelled by the owner (signatures in README.md). `T:` and `V:` line numbers were moved to this commit. The SOL program is unchanged.
 
 How to read it. Every row names the path funds could take, the line that governs it, and what blocks a wrong outcome. The last column says how strongly:
 

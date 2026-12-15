@@ -59,8 +59,10 @@ It sits in a non-loaded ELF section after the code: the code the loader maps is 
 delegate (op 4) since Monday 14 December 2026 (in-place upgrades of the same program ids, slots 529815178 and
 533103381; no final deployment). On 14 December the bytes on chain were read back and equal the built token file, and
 the devnet verifier of OtterSec reports the token program as verified at the commit of that build. Create by a
-delegate was simulated on devnet with real accounts after the upgrade; we have sent no signed create by a delegate
-there yet. A plain token create and its cancel were sent on the new build that day and passed. `lean-verify check`
+delegate was simulated on devnet with real accounts after the upgrade, and on 15 December 2026 a signed create by a
+delegate was sent there and cancelled by the owner (create
+`5FXbcb1WVVuDFUfAwwV93RiXGfbLCd8v6sHcq2BUbYuotcp6aB92MQPcMkfAsjVQRqFjtMGYtkQPRbEKfi3yrcQy`, cancel
+`4uakwGwfhjFPhY8t4cJ8nQKdrfvuQuFA44uXxDRebpFYgAEdymaDk1it9gxZnT1DrH25wFyRHMJ9QuQrCUhUNUcS`). A plain token create and its cancel were sent on the new build that day and passed. `lean-verify check`
 of this repository against devnet printed the same hash built and on chain for both programs that day
 (docs/lean-verify.md). Before the upgrade of 5 December devnet ran the build without that section: `protected_transfer.so` sha256 `6c5fe5dbf8b3b70de6b8f2cc93c0c1c609410b840b1312f2cf35b66b0f9e24b3`,
 `protected_transfer_token.so` sha256 `156bbff8a3cc469e480b6e729c6046e37fbc457c4c84c8981ace1b60472f9cc3` (REVIEW.md §0).
