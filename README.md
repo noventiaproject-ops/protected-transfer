@@ -58,7 +58,9 @@ It sits in a non-loaded ELF section after the code: the code the loader maps is 
 (REVIEW.md §0.2). Devnet runs the SOL build since Saturday 5 December 2026 and the token build with create by a
 delegate (op 4) since Monday 14 December 2026 (in-place upgrades of the same program ids, slots 529815178 and
 533103381; no final deployment). On 14 December the bytes on chain were read back and equal the built token file, and
-the devnet verifier of OtterSec reports the token program as verified at the commit of that build. Create by a
+the devnet verifier of OtterSec reported the token program as verified at the commit of that build. Since Wednesday
+16 December 2026 (slot 533687094) devnet runs the token build that also refuses a create with no rent at the state
+address; its bytes were read back the same way and the verifier reports it as verified at commit `d900801`. Create by a
 delegate was simulated on devnet with real accounts after the upgrade, and on 15 December 2026 a signed create by a
 delegate was sent there and cancelled by the owner (create
 `5FXbcb1WVVuDFUfAwwV93RiXGfbLCd8v6sHcq2BUbYuotcp6aB92MQPcMkfAsjVQRqFjtMGYtkQPRbEKfi3yrcQy`, cancel
@@ -459,7 +461,7 @@ b7a9b8e9bae50b3fbe27bc9205c8a0d19e8cb1b3e925dcb9d735bdd78ab62ec9  protected_tran
 ```
 <!-- readme-build-hashes:end -->
 
-The token line is the build of 15 December 2026: the build of 12 December 2026 (create by a delegate, op 4) with one more check at create, which refuses a create that would leave the state address with 0 lamports (REVIEW.md §2.7). It was built and tested locally. Devnet runs the build of 12 December 2026 (`c30d809b…f57f`, 11,992 bytes) since the in-place upgrade of 14 December 2026 (slot 533103381).
+The token line is the build of 15 December 2026: the build of 12 December 2026 (create by a delegate, op 4) with one more check at create, which refuses a create that would leave the state address with 0 lamports (REVIEW.md §2.7). Devnet runs it since the in-place upgrade of 16 December 2026 (slot 533687094). That day the bytes on chain were read back and equal the built file, a create with a rent argument of 0 was simulated there and refused with `AccountNotRentExempt`, and the devnet verifier of OtterSec reports the token program as verified at commit `d900801`. From 14 to 16 December 2026 devnet ran the build of 12 December 2026 (`c30d809b…f57f`, 11,992 bytes, slot 533103381).
 Before that devnet ran the token build of 5 December 2026 (`eb5ad11f…5913`, 11,512 bytes).
 
 `program/build/base/` holds the lean-svm output alone (the code that runs); `program/build/` holds the files with the

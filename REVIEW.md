@@ -4,7 +4,7 @@ This is for whoever reviews the two on-chain programs before they go to devnet. 
 
 Status: prototype, **not audited**. Devnet only: deployed to devnet by the deployer on 2026-12-02 (the build without security.txt, §0); not on mainnet. Line numbers below refer to this commit.
 
-Token build of 12 December 2026: `Token.lean` gained a fifth instruction, create by an SPL delegate (op 4, §2.8). Devnet runs that build (`c30d809b…f57f`, 11,992 bytes) since the upgrade of 14 December 2026 (slot 533103381); before that devnet ran the token build of 5 December 2026 (`eb5ad11f…5913`, 11,512 bytes). Token build of 15 December 2026: one more check in create, for op 0 and op 4 (§2.7, the rent argument). That build is recorded in §0 and was built and tested locally. The SOL program is byte-identical to the one on devnet.
+Token build of 12 December 2026: `Token.lean` gained a fifth instruction, create by an SPL delegate (op 4, §2.8). Devnet runs that build (`c30d809b…f57f`, 11,992 bytes) since the upgrade of 14 December 2026 (slot 533103381); before that devnet ran the token build of 5 December 2026 (`eb5ad11f…5913`, 11,512 bytes). Token build of 15 December 2026: one more check in create, for op 0 and op 4 (§2.7, the rent argument). That build is recorded in §0; devnet runs it since the upgrade of 16 December 2026 (slot 533687094). The SOL program is byte-identical to the one on devnet.
 
 Devnet program ids (2026-12-01): both programs now accept only their declared devnet id (§0.1). The ids are public addresses supplied by the deployer; no key is in this repository. Nothing was deployed or upgraded by us.
 
@@ -64,7 +64,7 @@ b7a9b8e9bae50b3fbe27bc9205c8a0d19e8cb1b3e925dcb9d735bdd78ab62ec9  protected_tran
 
 Both binaries rebuilt byte-identical across separate builds (`cmp`). `scripts/deploy-devnet.sh`, `scripts/test-payout-diff.sh` and `scripts/lean-verify-devnet.sh` accept only these two lines; the deploy script reads them from between the `current-devnet-build` markers above, so the older hashes below cannot be picked up by accident.
 
-The token line is the build of 15 December 2026 with the rent check at create (§2.7), 40 bytes larger than the build of 12 December 2026 with op 4. Devnet runs the build of 12 December since 2026-12-14 (slot 533103381); the tests load it for an upgrade and rollback rehearsal (T11, docs/op4-threat-review.md):
+The token line is the build of 15 December 2026 with the rent check at create (§2.7), 40 bytes larger than the build of 12 December 2026 with op 4. Devnet runs it since 2026-12-16 (slot 533687094). The build of 12 December ran there from 2026-12-14 (slot 533103381) until then; the tests load it for an upgrade and rollback rehearsal (T11, docs/op4-threat-review.md):
 
     c30d809b62751596af0f6d14da1e62808504821e047de62c33e44007b3c1f57f  protected_transfer_token.so  (11,992 bytes; Lean Verify 1547ab0b…1b61)
 

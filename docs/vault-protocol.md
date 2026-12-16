@@ -144,7 +144,7 @@ To list the live vaults of a sender, call `getProgramAccounts` with a `dataSize`
 
 ## Token vault instructions
 
-Same tags and the same 32 byte `create` data layout as the SOL vault. Here `amount` is in the token's base units and `rent` is the rent-exempt minimum for the 168 byte state account. From the token build of 15 December 2026 the program refuses a create that would leave the state address with 0 lamports (`AccountNotRentExempt`); the runtime refuses a balance from 1 lamport up to the minimum less one. Lamports already at the state address count. There is no minimum amount other than `amount > 0`.
+Same tags and the same 32 byte `create` data layout as the SOL vault. Here `amount` is in the token's base units and `rent` is the rent-exempt minimum for the 168 byte state account. From the token build of 15 December 2026 (on devnet since 16 December 2026) the program refuses a create that would leave the state address with 0 lamports (`AccountNotRentExempt`); the runtime refuses a balance from 1 lamport up to the minimum less one. Lamports already at the state address count. There is no minimum amount other than `amount > 0`.
 
 ### create (tag 0)
 
