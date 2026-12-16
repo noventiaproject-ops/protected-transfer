@@ -64,7 +64,7 @@ b7a9b8e9bae50b3fbe27bc9205c8a0d19e8cb1b3e925dcb9d735bdd78ab62ec9  protected_tran
 
 Both binaries rebuilt byte-identical across separate builds (`cmp`). `scripts/deploy-devnet.sh`, `scripts/test-payout-diff.sh` and `scripts/lean-verify-devnet.sh` accept only these two lines; the deploy script reads them from between the `current-devnet-build` markers above, so the older hashes below cannot be picked up by accident.
 
-The token line is the build of 15 December 2026 with the rent check at create (§2.7), 40 bytes larger than the build of 12 December 2026 with op 4. Devnet runs it since 2026-12-16 (slot 533687094). The build of 12 December ran there from 2026-12-14 (slot 533103381) until then; the tests load it for an upgrade and rollback rehearsal (T11, docs/op4-threat-review.md):
+The token line is the build of 15 December 2026 with the rent check at create (§2.7), 40 bytes larger than the build of 12 December 2026 with op 4. Devnet runs it since 2026-12-16 (slot 533687094; the same file was deployed again that day in slot 533833274). The build of 12 December ran there from 2026-12-14 (slot 533103381) until then; the tests load it for an upgrade and rollback rehearsal (T11, docs/op4-threat-review.md):
 
     c30d809b62751596af0f6d14da1e62808504821e047de62c33e44007b3c1f57f  protected_transfer_token.so  (11,992 bytes; Lean Verify 1547ab0b…1b61)
 
