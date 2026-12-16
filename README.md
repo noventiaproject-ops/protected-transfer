@@ -272,6 +272,7 @@ program/                    Lean 4 programs, proofs, LiteSVM tests (Rust)
 client/                     TypeScript clients for the SOL and token programs, lookalike check
                             -> client/README.md
 examples/demo-agent/        off-chain example payment agent (devnet)
+examples/agent-mcp-payment/ an agent asks the Noventia MCP server for a payment through a vault, checks the transaction, signs it (devnet)
 config/devnet-program-ids.json   public devnet addresses
 verify-sol/, verify-token/       entry points for Lean Verify (see below)
 scripts/                    build, test, deploy and verification scripts

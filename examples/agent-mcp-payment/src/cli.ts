@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Noventia
+/**
+ * An agent pays through a vault, with the Noventia MCP server doing the recipient check and building the
+ * transaction. Devnet.
+ *
+ *   node src/cli.ts pay --recipient <wallet> --amount <raw units> --timer 300 [--mint <mint>] [--send --signer-module <file>]
+ *   node src/cli.ts status <vault>
+ *   node src/cli.ts cancel <vault> [--send --signer-module <file>]
+ *
+ * Without --send nothing is signed and nothing is sent: the command prints what it would sign. The signer module
+ * is your code and exports `getSigner(): Promise<TransactionSigner>`; this example creates and stores no key.
+ */
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { pathToFileURL } from "node:url";
+import {
+  address, createSolanaRpc, getBase58Decoder, getBase64Decoder, getTransactionDecoder, type Address, type TransactionSigner,
+} from "@solana/kit";
+import { planCancel, planPayment } from "./agent.ts";
+import type { VaultPrograms } from "./inspect.ts";
+import { mcpClient } from "./mcp.ts";
+
+const IDS = JSON.parse(readFileSync(new URL("../../../config/devnet-program-ids.json", import.meta.url), "utf8")) as { genesisHash: string; solProgram: Address; tokenProgram: Address };
+const PROGRAMS: VaultPrograms = { solProgram: IDS.solProgram, tokenProgram: IDS.tokenProgram };
+const MCP_URL = process.env.NOVENTIA_MCP_URL ?? "https://core.noventia.app/mcp";
+const RPC_URL = process.env.RPC_URL ?? "https://api.devnet.solana.com";
+
+const { values, positionals } = parseArgs({
+  allowPositionals: true,
+  options: {
+    recipient: { type: "string" }, amount: { type: "string" }, timer: { type: "string", default: "300" }, mint: { type: "string" },
+    payer: { type: "string" }, send: { type: "boolean", default: false }, "signer-module": { type: "string" },
+  },
+});
+const [command, target] = positionals;
+const fail = (message: string, code = 2): never => { console.error(message); process.exit(code); };
+if (!command || !["pay", "status", "cancel"].includes(command)) fail("usage: cli.ts pay|status|cancel (see the comment at the top of src/cli.ts)");
+
+const mcp = mcpClient({ url: MCP_URL, apiKey: process.env.NOVENTIA_API_KEY ?? "" });
+
+async function loadSigner(): Promise<TransactionSigner | null> {
+  const file = values["signer-module"];
+  if (!file) return null;
+  const mod = (await import(pathToFileURL(resolve(file)).href)) as { getSigner(): Promise<TransactionSigner> };
+  return mod.getSigner();
+}
+
+/** Sign the checked transaction with the one signer it names, send it to devnet and wait until it is confirmed. */
+async function signAndSend(wire: Uint8Array, signer: TransactionSigner): Promise<string> {
+  const rpc = createSolanaRpc(RPC_URL);
+  const genesis = await rpc.getGenesisHash().send();
+  if (genesis !== IDS.genesisHash) fail(`RPC_URL is not devnet (genesis hash ${genesis}). Nothing was signed.`, 3);
+  if (!("signTransactions" in signer)) fail("the signer module must return a signer with signTransactions", 3);
+  const [signatures] = await (signer as unknown as { signTransactions(t: unknown[]): Promise<Record<string, Uint8Array>[]> }).signTransactions([getTransactionDecoder().decode(wire)]);
+  const signature = signatures?.[signer.address];
+  if (!signature || signature.length !== 64) fail("the signer returned no signature for its own address", 3);
+  const signed = Uint8Array.from(wire);
+  signed.set(signature!, 1); // one signature slot, right after the one-byte count
+  const id = getBase58Decoder().decode(signature!);
+  await rpc.sendTransaction(getBase64Decoder().decode(signed) as never, { encoding: "base64", preflightCommitment: "confirmed" }).send();
+  for (let i = 0; i < 40; i++) {
+    await new Promise((r) => setTimeout(r, 1500));
+    const { value } = await rpc.getSignatureStatuses([id as never]).send();
+    const s = value[0];
+    if (s?.err) fail(`the transaction failed on the cluster: ${JSON.stringify(s.err, (_k, v) => (typeof v === "bigint" ? v.toString() : v))}`, 4);
+    if (s && (s.confirmationStatus === "confirmed" || s.confirmationStatus === "finalized")) return id;
+  }
+  return fail(`not confirmed after 60 s: https://explorer.solana.com/tx/${id}?cluster=devnet`, 4);
+}
+
+const explorer = (signature: string) => `https://explorer.solana.com/tx/${signature}?cluster=devnet`;
+
+if (command === "status") {
+  if (!target) fail("usage: cli.ts status <vault>");
+  console.log((await mcp.call("get_vault_status", { address: target })).text);
+} else if (command === "pay") {
+  if (!values.recipient || !values.amount) fail("pay needs --recipient and --amount");
+  const signer = await loadSigner();
+  if (values.send && !signer) fail("--send needs --signer-module");
+  const payer = signer?.address ?? (values.payer ? address(values.payer) : fail("without a signer module, name the paying wallet with --payer"));
+  const tools = await mcp.tools();
+  if (!tools.includes("prepare_protected_payment")) fail("this MCP server does not list prepare_protected_payment for your key", 3);
+  const plan = await planPayment(mcp, {
+    payer, recipient: address(values.recipient!), amount: BigInt(values.amount!), timerSeconds: Number(values.timer), mint: values.mint ? address(values.mint) : null,
+  }, PROGRAMS);
+  console.log(plan.text);
+  if (plan.status === "blocked") fail(`\nVerdict ${plan.verdict}: no transaction was built. The agent pays nothing.`, 1);
+  if (plan.status === "refused") fail(`\nThe transaction in the answer is not the one asked for. Nothing was signed:\n${plan.problems.map((p) => `  - ${p}`).join("\n")}`, 3);
+  if (plan.status === "ready") {
+    console.log(`\nChecked before signing: one signer (${payer}), one create of the vault program, the asked recipient, amount and timer.`);
+    console.log(`Vault: ${plan.vault}`);
+    if (!values.send || !signer) console.log("Dry run: nothing signed, nothing sent. Add --send --signer-module <file> to send it on devnet.");
+    else {
+      const signature = await signAndSend(plan.wire, signer);
+      console.log(`Created: ${explorer(signature)}`);
+      console.log((await mcp.call("get_vault_status", { address: plan.vault })).text);
+      console.log(`\nThe payer can cancel until the timer ends: node src/cli.ts cancel ${plan.vault} --send --signer-module <file>`);
+    }
+  }
+} else {
+  if (!target) fail("usage: cli.ts cancel <vault>");
+  const signer = await loadSigner();
+  if (values.send && !signer) fail("--send needs --signer-module");
+  const payer = signer?.address ?? (values.payer ? address(values.payer) : fail("without a signer module, name the paying wallet with --payer"));
+  const plan = await planCancel(mcp, payer, address(target!), PROGRAMS);
+  console.log(plan.text);
+  if (plan.status === "refused") fail(`\nThe transaction in the answer is not a cancel of this vault by this payer. Nothing was signed:\n${plan.problems.map((p) => `  - ${p}`).join("\n")}`, 3);
+  if (plan.status === "ready") {
+    if (!values.send || !signer) console.log("\nDry run: nothing signed, nothing sent.");
+    else {
+      console.log(`Cancelled: ${explorer(await signAndSend(plan.wire, signer))}`);
+      console.log((await mcp.call("get_vault_status", { address: target })).text);
+    }
+  }
+}
