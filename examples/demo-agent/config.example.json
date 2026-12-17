@@ -13,6 +13,6 @@
   "logFile": "decisions.jsonl",
   "vaultsFile": "vaults.jsonl",
   "recipients": [
-    { "address": "REPLACE_WITH_A_DEVNET_RECIPIENT_ADDRESS", "amount": "1.00" }
+    { "address": "8515XnFqwJfJ2K3Hid36HCp7coYd8VzAUtnXJkgJZmDD", "amount": "1.00" }
   ]
 }

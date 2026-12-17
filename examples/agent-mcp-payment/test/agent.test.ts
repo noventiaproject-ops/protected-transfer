@@ -7,7 +7,9 @@
  * test addresses that nobody holds a key for).
  */
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import {
   AccountRole, appendTransactionMessageInstructions, compileTransaction, createTransactionMessage, getAddressDecoder,
@@ -19,6 +21,7 @@ import { getCancelInstruction, getCreateInstruction, SYSTEM_PROGRAM_ADDRESS } fr
 import { planCancel, planPayment, type PaymentRequest } from "../src/agent.ts";
 import { parseLegacyTransaction } from "../src/inspect.ts";
 import { mcpClient } from "../src/mcp.ts";
+import { mockMcpClient } from "../src/mock.ts";
 
 const SO = new URL("../../../program/build/protected_transfer.so", import.meta.url);
 const IDS = JSON.parse(readFileSync(new URL("../../../config/devnet-program-ids.json", import.meta.url), "utf8")) as { solProgram: Address; tokenProgram: Address };
@@ -183,4 +186,75 @@ test("the parser reads what the vault client writes: one signer, the program and
   assert.deepEqual({ n: tx.signaturesNeeded, payer: tx.feePayer, programs: tx.instructions.map((i) => i.program), accounts: tx.instructions[0]!.accounts },
     { n: 1, payer: PAYER, programs: [PROGRAMS.solProgram], accounts: [PAYER, good.vault, RECIPIENT, SYSTEM_PROGRAM_ADDRESS] });
   assert.deepEqual(tx.instructions[0]!.data, Uint8Array.from(good.data!));
+});
+
+test("the command: --mock-check runs pay with no key and no network; wrong arguments and a missing key end with exit 2 and one clear line", () => {
+  const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
+  const run = (args: string[], env: Record<string, string> = {}) => {
+    const r = spawnSync(process.execPath, [cli, ...args], { encoding: "utf8", env: { PATH: process.env["PATH"] ?? "", NOVENTIA_MCP_URL: "http://127.0.0.1:9/mcp", RPC_URL: "http://127.0.0.1:9", ...env } });
+    return { code: r.status, out: r.stdout, err: r.stderr };
+  };
+  const pay = ["pay", "--payer", PAYER, "--recipient", RECIPIENT, "--amount", AMOUNT.toString()];
+
+  const review = run([...pay, "--mock-check"]);
+  assert.equal(review.code, 0, review.err);
+  assert.match(review.out, /^MOCK CHECK: no request was made to Noventia\..* The recipient gets "review"\.\n/);
+  assert.match(review.out, /review \(mock_check\)/);
+  assert.match(review.out, /Checked before signing: one signer/);
+  assert.match(review.out, /Vault: [1-9A-HJ-NP-Za-km-z]{32,44}\n/);
+  assert.match(review.out, /Mock run: nothing signed, nothing sent\./);
+  assert.equal(run([...pay, "--mock-check", "--mock-decision", "allow"]).code, 0);
+  const block = run([...pay, "--mock-check", "--mock-decision", "block"]);
+  assert.equal(block.code, 1);
+  assert.match(block.err, /Verdict block: no transaction was built/);
+
+  const noKey = run(pay);
+  assert.equal(noKey.code, 2);
+  assert.match(noKey.err, /^NOVENTIA_API_KEY is not set .*\nTo try this with no key, add --mock-check to pay/);
+  assert.ok(!noKey.err.includes("    at "), "no stack trace");
+  for (const [args, said] of [
+    [[], /^usage: /],
+    [["send"], /^usage: /],
+    [[...pay, "--nope"], /Unknown option '--nope'[^]*usage: /],
+    [[...pay.slice(0, 5), "--mock-check"], /pay needs --recipient and --amount/],
+    [["pay", "--payer", PAYER, "--recipient", "not-an-address", "--amount", "1", "--mock-check"], /--recipient is not a Solana address: not-an-address/],
+    [["pay", "--payer", "x", "--recipient", RECIPIENT, "--amount", "1", "--mock-check"], /--payer is not a Solana address: x/],
+    [["pay", "--payer", PAYER, "--recipient", RECIPIENT, "--amount", "0.01", "--mock-check"], /--amount is a whole number/],
+    [[...pay, "--timer", "soon", "--mock-check"], /--timer is a whole number of seconds/],
+    [["pay", "--recipient", RECIPIENT, "--amount", "1", "--mock-check"], /name the paying wallet with --payer/],
+    [[...pay, "--mock-decision", "allow"], /--mock-decision needs --mock-check/],
+    [[...pay, "--mock-check", "--mock-decision", "maybe"], /allow, review or block/],
+    [[...pay, "--mock-check", "--send"], /--mock-check sends nothing/],
+    [[...pay, "--mock-check", "--mint", OTHER], /SOL payment only/],
+    [["status", PAYER, "--mock-check"], /--mock-check belongs to pay/],
+  ] as [string[], RegExp][]) {
+    const r = run(args);
+    assert.equal(r.code, 2, `${args.join(" ")}: ${r.err}`);
+    assert.match(r.err, said);
+    assert.ok(!r.err.includes("    at "), "no stack trace");
+  }
+  // with a key, a server that cannot be reached ends with one line, the key is not in it
+  const down = run(pay, { NOVENTIA_API_KEY: KEY });
+  assert.equal(down.code, 5);
+  assert.match(down.err, /^error: /);
+  assert.ok(!down.err.includes(KEY) && !down.err.includes("    at "));
+});
+
+test("the mock: the transaction it builds is the one the agent accepts, byte for byte the create of the vault client", async () => {
+  const mcp = mockMcpClient({ decision: "review", solProgram: PROGRAMS.solProgram, nonce: 9 });
+  assert.deepEqual(await mcp.tools(), ["prepare_protected_payment"]);
+  const plan = await planPayment(mcp, REQUEST, PROGRAMS);
+  assert.equal(plan.status, "ready");
+  if (plan.status !== "ready") return;
+  assert.equal(plan.verdict, "review");
+  assert.match(plan.text, /MOCK CHECK/);
+  assert.equal(plan.lastValidBlockHeight, null);
+  // the same create the first test runs in the program, here with the placeholder blockhash of a mock run
+  const create = await getCreateInstruction({ programId: PROGRAMS.solProgram, sender: PAYER, recipient: RECIPIENT, nonce: 9, amount: AMOUNT, delaySeconds: 300n, rentLamports: RENT });
+  assert.equal(plan.vault, create.vault);
+  assert.equal(Buffer.from(plan.wire).toString("base64"), wireOf(PAYER, [create]));
+  const blocked = await planPayment(mockMcpClient({ decision: "block", solProgram: PROGRAMS.solProgram }), REQUEST, PROGRAMS);
+  assert.deepEqual([blocked.status, blocked.verdict], ["blocked", "block"]);
+  await assert.rejects(mockMcpClient({ decision: "review", solProgram: PROGRAMS.solProgram }).call("get_vault_status", {}), /prepare_protected_payment only/);
+  assert.throws(() => mockMcpClient({ decision: "maybe" as never, solProgram: PROGRAMS.solProgram }), /allow, review or block/);
 });

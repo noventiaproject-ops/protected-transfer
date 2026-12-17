@@ -156,7 +156,7 @@ Before the payouts the script minted the test tokens the run needed ([`4tTAju1râ
 What this run shows and what it leaves open:
 
 - This is version 0 of the template. The agent's wallet holds the tokens and is the sender of the vault, so the cancel was signed by the agent's key and the tokens returned to the agent's wallet. An owner who wants the funds back depends on the process that holds that key.
-- Version 1 changes this with create by a delegate (op 4 of the token vault program): the tokens stay in an account of the owner, the agent pays as an SPL delegate inside an approved amount, the owner is the sender of every vault, and a cancel returns the tokens to the owner. Version 1 has run in tests only. Devnet runs the token build with op 4 since 14 December 2026; no signed create by a delegate has been sent there yet.
+- Version 1 changes this with create by a delegate (op 4 of the token vault program): the tokens stay in an account of the owner, the agent pays as an SPL delegate inside an approved amount, the owner is the sender of every vault, and a cancel returns the tokens to the owner. Devnet runs the token build with op 4 since 14 December 2026. On 15 December 2026 a signed create by a delegate was sent on devnet (1,000 test tokens into vault `7UXRJWYwdDBzfZTYjj6XGFwLPknpUU5cYVQkHSY9kMgT`) and the owner cancelled it: the tokens returned to the owner's token account. The signatures are in the [README of the repository](../../README.md#devnet-runs-of-15-december-2026). The run in the table above is the earlier one, of version 0.
 - The run covered allow, review with a cancel, and the limit. A release after the window, a block answer and an unreadable check ran in tests only.
 - One run on devnet with a test token. No outside review.
 

@@ -140,7 +140,7 @@ Get a key in the developer cabinet at noventia.xyz/cabinet.
 
 ```sh
 cd examples/demo-agent && npm install
-cp config.example.json agent.config.json         # set the recipients
+cp config.example.json agent.config.json         # set the recipients (the example names one made-up devnet address)
 cp signer.example.ts signer.ts                   # implement getSigner() with YOUR wallet / KMS
 export NOVENTIA_API_KEY=...                      # your key; never commit it
 
@@ -169,6 +169,12 @@ The recipient check is then a **mock**. No request is made to Noventia. Every re
 run starts with a line that begins with `MOCK CHECK`, every payment line shows the reason code `mock_check`, and
 the logged answer carries `"mock": true`. A mock run shows what the agent does with each decision. It says nothing
 about a recipient. The lookalike check on the agent's own history still runs for real.
+
+The first of the two commands runs with the example config as it is: `config.example.json` names a devnet
+mint and one made-up devnet recipient, and a dry run sends nothing, so the wallet in `--from` needs no tokens of
+that mint and no devnet SOL. The run then starts with a note that the agent holds none of the mint and goes on to
+the plan. A run that pays needs the tokens: the agent's wallet must hold the mint named in `mint`. For a mint
+of your own, run `scripts/make-test-mint.ts` and put the address it prints in `mint`.
 
 With no devnet SOL, run the agent on a test validator on your machine: the repository README, "Run it on your
 machine". Set `rpcUrl` to `http://127.0.0.1:8899`, `programId` to `8F9a5e1k4VsgUtiT43ZbdrvrRL3Rb8ptumqmqE2aomVo`

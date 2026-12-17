@@ -536,6 +536,16 @@ test("mock check (no key): review -> vault, allow -> direct, block -> nothing; e
     assert.match(x.text, /noventia (allow|review|block) \(mock_check\)/);
   }
   assert.throws(() => new MockNoventiaClient("maybe" as never), /allow, review or block/);
+  // a dry run by a wallet that holds none of the mint still makes the plan; a run that pays is refused with what to do
+  const empty = (dryRun: boolean) => {
+    const cap = capture();
+    return { cap, agent: new DemoAgent({ chain: svmChain(svm), payer: STRANGER, programId: PROGRAM, mint: MINT, noventia: new MockNoventiaClient("review"), log: cap.log, lookalike: historyChecker, reviewTimerSeconds: 300, vaults: memoryVaultStore(), dryRun }) };
+  };
+  const dry = empty(true);
+  const planned = await dry.agent.pay(REVIEW_TO, "1");
+  assert.deepEqual([planned.status, planned.policy.action], ["planned", "vault"]);
+  assert.match(dry.cap.lines.text[0]!, /^note: the agent .* holds no tokens of the mint/);
+  await assert.rejects(empty(false).agent.init(), /agent token account not found: .*make-test-mint/);
   // the CLI: no key is needed with --mock-check, and the flag is refused where it has no meaning
   const dir = mkdtempSync(join(tmpdir(), "demo-agent-mock-"));
   const cfgPath = join(dir, "agent.config.json");

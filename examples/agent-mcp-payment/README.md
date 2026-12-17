@@ -47,6 +47,19 @@ npm test
 The tests need no key, no wallet and no network. They need the compiled programs: `scripts/build-program.sh` at the
 root of the repository.
 
+With no key, add `--mock-check` to `pay`:
+
+```
+node src/cli.ts pay --payer <a devnet wallet> --recipient <another wallet> --amount 10000000 --timer 300 --mock-check
+```
+
+The recipient check is then a **mock**. No request is made to Noventia or to a cluster, and no recipient is
+checked. The verdict is made up on this machine: `review` by default, or the one named in
+`--mock-decision allow|review|block`. The create of the SOL vault is built here with the client of this
+repository, and the agent reads it the same way it reads one from the live server (step 3 of the table). The run
+starts with a line that begins with `MOCK CHECK` and sends nothing. `--send`, `--mint`, `status` and `cancel`
+need the live server.
+
 A dry run against the live server. Nothing is signed and nothing is sent:
 
 ```
@@ -73,19 +86,21 @@ amount, the vault's deposit and the fee. The deposit returns when the vault clos
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `NOVENTIA_API_KEY` | none | Your key. Read from the environment, sent in the `Authorization` header, kept out of URLs and logs |
+| `NOVENTIA_API_KEY` | none, needed without `--mock-check` | Your key. Read from the environment, sent in the `Authorization` header, kept out of URLs and logs |
 | `NOVENTIA_MCP_URL` | `https://core.noventia.app/mcp` | The MCP server |
 | `RPC_URL` | `https://api.devnet.solana.com` | Where the signed transaction goes. The command checks that it is devnet before it signs |
 
-Exit codes: 0 done, 1 the verdict was block, 2 wrong arguments, 3 the transaction in the answer was refused before
-signing, 4 the cluster refused or did not confirm it.
+Exit codes: 0 done, 1 the verdict was block, 2 wrong arguments or no key, 3 the transaction in the answer was
+refused before signing, 4 the cluster refused or did not confirm it, 5 the server could not be asked or refused
+the call.
 
 ## What was run, and what was not
 
-- The six tests in [test/agent.test.ts](test/agent.test.ts): the whole path with a stand-in for the MCP server, the
+- The eight tests in [test/agent.test.ts](test/agent.test.ts): the whole path with a stand-in for the MCP server, the
   transaction the agent accepts run against the compiled SOL vault program in LiteSVM (create, then the payer's
-  cancel), ten transactions that differ from the asked one and are refused, and the handling of the key.
-- The command of this folder has not been run against the live server or sent on devnet by us: that needs a key
+  cancel), ten transactions that differ from the asked one and are refused, the handling of the key, the command
+  with `--mock-check` and with wrong arguments, and the transaction the mock builds.
+- The command of this folder ran with `--mock-check` only. It has not been run against the live server or sent on devnet by us: that needs a key
   and a wallet, and this repository holds neither. The token path (`--mint`) of the transaction check is not covered by a test here.
 - The vault programs themselves ran on devnet on 15 December 2026 with a signed create and a cancel by the owner.
   Those runs came from the scheduled payouts agent and from a payment service built on the same client. This
@@ -108,5 +123,6 @@ devnet. Neither program is on mainnet.
 src/mcp.ts       the MCP client: initialize, tools/list, tools/call over HTTP
 src/inspect.ts   reads an unsigned legacy transaction and compares it with what was asked
 src/agent.ts     the two decisions: may this create be signed, may this cancel be signed
+src/mock.ts      the stand-in of --mock-check: a made-up verdict and a create built on this machine
 src/cli.ts       pay, status, cancel
 ```

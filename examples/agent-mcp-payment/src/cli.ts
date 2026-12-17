@@ -7,9 +7,12 @@
  *   node src/cli.ts pay --recipient <wallet> --amount <raw units> --timer 300 [--mint <mint>] [--send --signer-module <file>]
  *   node src/cli.ts status <vault>
  *   node src/cli.ts cancel <vault> [--send --signer-module <file>]
+ *   no key: node src/cli.ts pay --payer <wallet> --recipient <wallet> --amount <lamports> --mock-check [--mock-decision allow|review|block]
  *
  * Without --send nothing is signed and nothing is sent: the command prints what it would sign. The signer module
  * is your code and exports `getSigner(): Promise<TransactionSigner>`; this example creates and stores no key.
+ * With --mock-check no request is made: the verdict is made up on this machine and labelled as a mock, the SOL
+ * create is built here, and the agent reads it as it reads one from the live server. A mock run sends nothing.
  */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -20,25 +23,54 @@ import {
 } from "@solana/kit";
 import { planCancel, planPayment } from "./agent.ts";
 import type { VaultPrograms } from "./inspect.ts";
-import { mcpClient } from "./mcp.ts";
+import { mcpClient, type McpClient } from "./mcp.ts";
+import { MOCK_CHECK_NOTE, MOCK_DECISIONS, mockMcpClient, type MockDecision } from "./mock.ts";
 
 const IDS = JSON.parse(readFileSync(new URL("../../../config/devnet-program-ids.json", import.meta.url), "utf8")) as { genesisHash: string; solProgram: Address; tokenProgram: Address };
 const PROGRAMS: VaultPrograms = { solProgram: IDS.solProgram, tokenProgram: IDS.tokenProgram };
 const MCP_URL = process.env.NOVENTIA_MCP_URL ?? "https://core.noventia.app/mcp";
 const RPC_URL = process.env.RPC_URL ?? "https://api.devnet.solana.com";
 
-const { values, positionals } = parseArgs({
-  allowPositionals: true,
-  options: {
-    recipient: { type: "string" }, amount: { type: "string" }, timer: { type: "string", default: "300" }, mint: { type: "string" },
-    payer: { type: "string" }, send: { type: "boolean", default: false }, "signer-module": { type: "string" },
-  },
-});
-const [command, target] = positionals;
 const fail = (message: string, code = 2): never => { console.error(message); process.exit(code); };
-if (!command || !["pay", "status", "cancel"].includes(command)) fail("usage: cli.ts pay|status|cancel (see the comment at the top of src/cli.ts)");
+// A server that cannot be asked, or that refuses the call, ends the command with one line and no stack.
+process.on("uncaughtException", (e) => fail(`error: ${e instanceof Error ? e.message : String(e)}`, 5));
+const USAGE = "usage: cli.ts pay|status|cancel (see the comment at the top of src/cli.ts)";
+function readArgs() {
+  try {
+    return parseArgs({
+      allowPositionals: true,
+      options: {
+        recipient: { type: "string" }, amount: { type: "string" }, timer: { type: "string", default: "300" }, mint: { type: "string" },
+        payer: { type: "string" }, send: { type: "boolean", default: false }, "signer-module": { type: "string" },
+        "mock-check": { type: "boolean", default: false }, "mock-decision": { type: "string" },
+      },
+    });
+  } catch (e) {
+    return fail(`${(e as Error).message}\n${USAGE}`);
+  }
+}
+const { values, positionals } = readArgs();
+const [command, target] = positionals;
+if (!command || !["pay", "status", "cancel"].includes(command)) fail(USAGE);
 
-const mcp = mcpClient({ url: MCP_URL, apiKey: process.env.NOVENTIA_API_KEY ?? "" });
+/** An address from the command line, or exit 2 with the name of the argument. */
+const addressArg = (value: string, name: string): Address => {
+  try { return address(value); } catch { return fail(`${name} is not a Solana address: ${value}`); }
+};
+const mock = values["mock-check"] === true;
+const mockDecision = values["mock-decision"];
+if (mockDecision !== undefined && !mock) fail("--mock-decision needs --mock-check");
+if (mockDecision !== undefined && !MOCK_DECISIONS.includes(mockDecision)) fail("--mock-decision is allow, review or block");
+if (mock && command !== "pay") fail("--mock-check belongs to pay: status and cancel read a vault on devnet through the live server");
+if (mock && values.send) fail("--mock-check sends nothing: its transaction is built on this machine with no blockhash of a cluster. Leave out --send");
+if (mock && values.mint) fail("--mock-check builds a SOL payment only. Leave out --mint");
+if (!mock && !process.env.NOVENTIA_API_KEY)
+  fail("NOVENTIA_API_KEY is not set (the key is read from the environment only). Get a key in the developer cabinet at noventia.xyz/cabinet.\nTo try this with no key, add --mock-check to pay: the verdict is then made up on this machine and labelled as a mock.");
+if (!mock && !/^https:\/\/|^http:\/\/(127\.0\.0\.1|localhost)[:/]/.test(MCP_URL)) fail("NOVENTIA_MCP_URL must be https, or http on this machine");
+
+const mcp: McpClient = mock
+  ? mockMcpClient({ decision: (mockDecision ?? "review") as MockDecision, solProgram: PROGRAMS.solProgram })
+  : mcpClient({ url: MCP_URL, apiKey: process.env.NOVENTIA_API_KEY ?? "" });
 
 async function loadSigner(): Promise<TransactionSigner | null> {
   const file = values["signer-module"];
@@ -77,13 +109,18 @@ if (command === "status") {
   console.log((await mcp.call("get_vault_status", { address: target })).text);
 } else if (command === "pay") {
   if (!values.recipient || !values.amount) fail("pay needs --recipient and --amount");
+  if (!/^[0-9]{1,20}$/.test(values.amount!) || BigInt(values.amount!) === 0n) fail("--amount is a whole number of raw units above 0 (lamports for SOL)");
+  if (!/^[0-9]{1,9}$/.test(values.timer)) fail("--timer is a whole number of seconds");
+  const recipient = addressArg(values.recipient!, "--recipient");
+  const mint = values.mint ? addressArg(values.mint, "--mint") : null;
   const signer = await loadSigner();
   if (values.send && !signer) fail("--send needs --signer-module");
-  const payer = signer?.address ?? (values.payer ? address(values.payer) : fail("without a signer module, name the paying wallet with --payer"));
+  const payer = signer?.address ?? (values.payer ? addressArg(values.payer, "--payer") : fail("without a signer module, name the paying wallet with --payer"));
+  if (mock) console.log(`${MOCK_CHECK_NOTE} The recipient gets "${mockDecision ?? "review"}".`);
   const tools = await mcp.tools();
   if (!tools.includes("prepare_protected_payment")) fail("this MCP server does not list prepare_protected_payment for your key", 3);
   const plan = await planPayment(mcp, {
-    payer, recipient: address(values.recipient!), amount: BigInt(values.amount!), timerSeconds: Number(values.timer), mint: values.mint ? address(values.mint) : null,
+    payer, recipient, amount: BigInt(values.amount!), timerSeconds: Number(values.timer), mint,
   }, PROGRAMS);
   console.log(plan.text);
   if (plan.status === "blocked") fail(`\nVerdict ${plan.verdict}: no transaction was built. The agent pays nothing.`, 1);
@@ -91,7 +128,8 @@ if (command === "status") {
   if (plan.status === "ready") {
     console.log(`\nChecked before signing: one signer (${payer}), one create of the vault program, the asked recipient, amount and timer.`);
     console.log(`Vault: ${plan.vault}`);
-    if (!values.send || !signer) console.log("Dry run: nothing signed, nothing sent. Add --send --signer-module <file> to send it on devnet.");
+    if (mock) console.log("Mock run: nothing signed, nothing sent. With a key, the same command without --mock-check asks the live server.");
+    else if (!values.send || !signer) console.log("Dry run: nothing signed, nothing sent. Add --send --signer-module <file> to send it on devnet.");
     else {
       const signature = await signAndSend(plan.wire, signer);
       console.log(`Created: ${explorer(signature)}`);
@@ -103,8 +141,8 @@ if (command === "status") {
   if (!target) fail("usage: cli.ts cancel <vault>");
   const signer = await loadSigner();
   if (values.send && !signer) fail("--send needs --signer-module");
-  const payer = signer?.address ?? (values.payer ? address(values.payer) : fail("without a signer module, name the paying wallet with --payer"));
-  const plan = await planCancel(mcp, payer, address(target!), PROGRAMS);
+  const payer = signer?.address ?? (values.payer ? addressArg(values.payer, "--payer") : fail("without a signer module, name the paying wallet with --payer"));
+  const plan = await planCancel(mcp, payer, addressArg(target!, "the vault"), PROGRAMS);
   console.log(plan.text);
   if (plan.status === "refused") fail(`\nThe transaction in the answer is not a cancel of this vault by this payer. Nothing was signed:\n${plan.problems.map((p) => `  - ${p}`).join("\n")}`, 3);
   if (plan.status === "ready") {

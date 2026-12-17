@@ -2,5 +2,6 @@ node_modules/
 decisions.jsonl
 vaults.jsonl
 ledger.jsonl
+runs/
 payouts.config.json
 signer.ts

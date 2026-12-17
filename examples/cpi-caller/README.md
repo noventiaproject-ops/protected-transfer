@@ -71,7 +71,7 @@ Build `protected_transfer.so` from [program/](../../program/) as the main README
 
 ## Token vault: create by a delegate through CPI
 
-[TokenVaultCaller.lean](TokenVaultCaller.lean) pays out a user's tokens through the token vault without holding them. It needs the token vault build with create by a delegate (op 4). Devnet runs the token build with op 4 since 14 December 2026; no signed create by a delegate has been sent there yet. This example runs in LiteSVM.
+[TokenVaultCaller.lean](TokenVaultCaller.lean) pays out a user's tokens through the token vault without holding them. It needs the token vault build with create by a delegate (op 4). Devnet runs the token build with op 4 since 14 December 2026. On 15 December 2026 a signed create by a delegate was sent on devnet (1,000 test tokens into vault `7UXRJWYwdDBzfZTYjj6XGFwLPknpUU5cYVQkHSY9kMgT`) and the owner cancelled it: the tokens returned to the owner's token account. The signatures are in the [README of the repository](../../README.md#devnet-runs-of-15-december-2026). That create was signed by an agent key that held the approval itself. A create through CPI, with a PDA of a calling program as the delegate, has not been sent on devnet: this example runs in LiteSVM.
 
 ### How it works
 

@@ -148,8 +148,14 @@ export class DemoAgent {
     try {
       await checkClassicTokenAccount(this.o.chain.rpc, { tokenAccount: this.senderTokenAccount, mint: this.o.mint, owner: this.sender, what: "agent token account" });
     } catch (e) {
-      if (msg(e) === "agent token account not found")
+      if (msg(e) === "agent token account not found") {
+        if (this.o.dryRun) {
+          // A dry run sends nothing, so it needs no balance: say what is missing and go on to the plan.
+          this.o.log.text(`note: the agent ${this.sender} holds no tokens of the mint ${this.o.mint} yet. A dry run sends nothing, so the plan below is still made. Before a run that pays, send the agent some of that token; scripts/make-test-mint.ts makes a test token of your own`);
+          return;
+        }
         throw new Error(`agent token account not found: the agent ${this.sender} holds no tokens of the mint ${this.o.mint} yet (its token account would be ${this.senderTokenAccount}). Send the agent some of that token before it pays; scripts/make-test-mint.ts makes a test token of your own`);
+      }
       throw e;
     }
   }

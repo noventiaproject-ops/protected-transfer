@@ -19,7 +19,8 @@
  *
  * Env: DEVNET_RPC (default the public devnet RPC; a test validator on your machine is accepted, for example
  * http://127.0.0.1:8899), RUN_MINT (a classic SPL Token mint with 6 decimals; default the devnet test mint of
- * 7 December 2026, which only its own mint authority can mint), RUN_RECIPIENT, RUN_DIR, NOVENTIA_API_BASE.
+ * 7 December 2026, which only its own mint authority can mint), RUN_RECIPIENT, NOVENTIA_API_BASE, RUN_DIR (where a
+ * live run writes its decisions, ledger and vaults files; default runs/ inside this example, kept out of git).
  * The agent needs 1,005 tokens of the mint. When it holds less, the script mints the rest if the agent is the
  * mint authority, and creates the agent's token account if it is missing. For a mint of your own run
  * ../demo-agent/scripts/make-test-mint.ts and pass the address it prints as RUN_MINT.
@@ -30,6 +31,7 @@
  */
 import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   appendTransactionMessageInstructions, compileTransaction, createKeyPairSignerFromBytes, createSolanaRpc, createTransactionMessage,
   getAddressDecoder, getBase64EncodedWireTransaction, isAddress, pipe, setTransactionMessageFeePayer, setTransactionMessageLifetimeUsingBlockhash,
@@ -175,7 +177,8 @@ const countingFetch: typeof fetch = async (input, init) => {
   return fetch(input, init);
 };
 
-const runDir = resolve(process.env.RUN_DIR ?? join("..", "..", "..", "template-run"));
+// The files of a live run stay inside this example, in runs/ (kept out of git), whatever folder the script is started from.
+const runDir = process.env.RUN_DIR ? resolve(process.env.RUN_DIR) : fileURLToPath(new URL("../runs", import.meta.url));
 if (send) mkdirSync(runDir, { recursive: true });
 const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 const log = new DecisionLog(consoleSink(send ? join(runDir, `decisions-${stamp}.jsonl`) : undefined), [apiKey]);
