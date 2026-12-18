@@ -22,6 +22,14 @@ before you rely on the word "proven": the proofs are about that function, and th
 | 5 | anyone | `get_vault_status` says the state in plain words |
 | 6 | paying wallet | `prepare_vault_cancel` answers the cancel; the wallet signs it. Possible until the timer ends |
 
+What the agent does with the verdict:
+
+| Verdict | The agent |
+|---|---|
+| `allow` | pays the recipient directly: one System Program transfer that it builds itself. No vault, no timer, no cancel. SOL in this example; with `--always-vault` it pays through the vault as for `review` |
+| `review` | pays through the vault: steps 3 to 6 |
+| `block` | pays nothing |
+
 Noventia holds no key in this. It signs nothing and sends nothing. Step 3 is why the agent does not have to take the
 transaction on trust: the check is one short file that you can read.
 
@@ -55,8 +63,9 @@ node src/cli.ts pay --payer <a devnet wallet> --recipient <another wallet> --amo
 
 The recipient check is then a **mock**. No request is made to Noventia or to a cluster, and no recipient is
 checked. The verdict is made up on this machine: `review` by default, or the one named in
-`--mock-decision allow|review|block`. The create of the SOL vault is built here with the client of this
-repository, and the agent reads it the same way it reads one from the live server (step 3 of the table). The run
+`--mock-decision allow|review|block`. With `review` the create of the SOL vault is built here with the client of
+this repository, and the agent reads it the same way it reads one from the live server (step 3 of the table).
+With `allow` the output describes the direct transfer and names no vault. The run
 starts with a line that begins with `MOCK CHECK` and sends nothing. `--send`, `--mint`, `status` and `cancel`
 need the live server.
 
@@ -96,10 +105,11 @@ the call.
 
 ## What was run, and what was not
 
-- The eight tests in [test/agent.test.ts](test/agent.test.ts): the whole path with a stand-in for the MCP server, the
+- The nine tests in [test/agent.test.ts](test/agent.test.ts): the whole path with a stand-in for the MCP server, the
   transaction the agent accepts run against the compiled SOL vault program in LiteSVM (create, then the payer's
   cancel), ten transactions that differ from the asked one and are refused, the handling of the key, the command
-  with `--mock-check` and with wrong arguments, and the transaction the mock builds.
+  with `--mock-check` and with wrong arguments, the transaction the mock builds, and the direct transfer of an
+  allowed payment run in LiteSVM.
 - The command of this folder ran with `--mock-check` only. It has not been run against the live server or sent on devnet by us: that needs a key
   and a wallet, and this repository holds neither. The token path (`--mint`) of the transaction check is not covered by a test here.
 - The vault programs themselves ran on devnet on 15 December 2026 with a signed create and a cancel by the owner.
@@ -123,6 +133,7 @@ devnet. Neither program is on mainnet.
 src/mcp.ts       the MCP client: initialize, tools/list, tools/call over HTTP
 src/inspect.ts   reads an unsigned legacy transaction and compares it with what was asked
 src/agent.ts     the two decisions: may this create be signed, may this cancel be signed
+src/direct.ts    the direct transfer of an allowed payment
 src/mock.ts      the stand-in of --mock-check: a made-up verdict and a create built on this machine
 src/cli.ts       pay, status, cancel
 ```

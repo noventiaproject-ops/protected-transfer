@@ -8,11 +8,17 @@ import { getBase64Encoder, type Address } from "@solana/kit";
 import { checkCancel, checkCreate, parseLegacyTransaction, type VaultPrograms } from "./inspect.ts";
 import type { McpClient } from "./mcp.ts";
 
-export interface PaymentRequest { payer: Address; recipient: Address; amount: bigint; timerSeconds: number; mint: Address | null }
+export interface PaymentRequest {
+  payer: Address; recipient: Address; amount: bigint; timerSeconds: number; mint: Address | null;
+  /** Pay through the vault on allow as well. Left out, an allowed recipient is paid directly. */
+  alwaysVault?: boolean;
+}
 
 export type Plan =
   /** The recipient check said block: the service built no transaction and the agent pays nothing. */
   | { status: "blocked"; verdict: string; text: string }
+  /** The recipient check said allow: the agent pays the recipient directly, with a transfer of its own. No vault. */
+  | { status: "direct"; verdict: string; text: string }
   /** A transaction came back and it is not the one that was asked for. Nothing is signed. */
   | { status: "refused"; verdict: string; text: string; problems: string[] }
   /** The transaction is the asked one. `wire` is unsigned: the signer's step comes next. */
@@ -36,6 +42,8 @@ export async function planPayment(mcp: McpClient, req: PaymentRequest, programs:
   if (data["prepared"] !== true || typeof transaction["base64"] !== "string" || typeof vault["address"] !== "string") {
     return { status: "blocked", verdict, text: answer.text };
   }
+  // Allow: the vault transaction in the answer is left unused unless the caller asked for the vault on every payment.
+  if (verdict === "allow" && req.alwaysVault !== true) return { status: "direct", verdict, text: answer.text };
   const wire = Uint8Array.from(getBase64Encoder().encode(transaction["base64"]));
   let problems: string[];
   try {

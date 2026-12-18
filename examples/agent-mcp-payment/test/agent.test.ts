@@ -21,6 +21,7 @@ import { getCancelInstruction, getCreateInstruction, SYSTEM_PROGRAM_ADDRESS } fr
 import { planCancel, planPayment, type PaymentRequest } from "../src/agent.ts";
 import { parseLegacyTransaction } from "../src/inspect.ts";
 import { mcpClient } from "../src/mcp.ts";
+import { directTransferWire } from "../src/direct.ts";
 import { mockMcpClient } from "../src/mock.ts";
 
 const SO = new URL("../../../program/build/protected_transfer.so", import.meta.url);
@@ -142,13 +143,13 @@ test("a transaction that is not the one asked for is refused before signing: rec
   for (const [name, wire, expected, vault] of cases) {
     const base64 = await wire();
     const { mcp } = server({ prepare: () => prepared(base64, vault ?? good.vault, "allow") });
-    const plan = await planPayment(mcp, REQUEST, PROGRAMS);
+    const plan = await planPayment(mcp, { ...REQUEST, alwaysVault: true }, PROGRAMS);
     assert.equal(plan.status, "refused", name);
     if (plan.status === "refused") assert.match(plan.problems.join("; "), expected, name);
   }
   // and the untouched one passes, so the cases above fail for their own reason
   const { mcp } = server({ prepare: () => prepared(wireOf(PAYER, [good]), good.vault, "allow") });
-  assert.equal((await planPayment(mcp, REQUEST, PROGRAMS)).status, "ready");
+  assert.equal((await planPayment(mcp, { ...REQUEST, alwaysVault: true }, PROGRAMS)).status, "ready");
 });
 
 test("cancel: a transaction that is not the cancel of this vault by this payer is refused", async () => {
@@ -203,7 +204,19 @@ test("the command: --mock-check runs pay with no key and no network; wrong argum
   assert.match(review.out, /Checked before signing: one signer/);
   assert.match(review.out, /Vault: [1-9A-HJ-NP-Za-km-z]{32,44}\n/);
   assert.match(review.out, /Mock run: nothing signed, nothing sent\./);
-  assert.equal(run([...pay, "--mock-check", "--mock-decision", "allow"]).code, 0);
+  // allow: a direct transfer is described, and no vault
+  const allow = run([...pay, "--mock-check", "--mock-decision", "allow"]);
+  assert.equal(allow.code, 0, allow.err);
+  assert.match(allow.out, /allow \(mock_check\)/);
+  assert.match(allow.out, /Verdict allow: the agent pays the recipient directly\. No vault is created/);
+  assert.match(allow.out, new RegExp(`Direct transfer: ${AMOUNT} lamports from ${PAYER} to ${RECIPIENT}, one System Program transfer`));
+  assert.ok(!/Vault: |create of the vault program/.test(allow.out), "an allowed payment names no vault");
+  assert.ok(!/Verdict allow/.test(review.out) && !/Direct transfer/.test(review.out), "a review names no direct transfer");
+  // allow with --always-vault: the vault path, as for review
+  const viaVault = run([...pay, "--mock-check", "--mock-decision", "allow", "--always-vault"]);
+  assert.equal(viaVault.code, 0, viaVault.err);
+  assert.match(viaVault.out, /Checked before signing: one signer[^]*Vault: /);
+  assert.ok(!/Direct transfer/.test(viaVault.out));
   const block = run([...pay, "--mock-check", "--mock-decision", "block"]);
   assert.equal(block.code, 1);
   assert.match(block.err, /Verdict block: no transaction was built/);
@@ -257,4 +270,29 @@ test("the mock: the transaction it builds is the one the agent accepts, byte for
   assert.deepEqual([blocked.status, blocked.verdict], ["blocked", "block"]);
   await assert.rejects(mockMcpClient({ decision: "review", solProgram: PROGRAMS.solProgram }).call("get_vault_status", {}), /prepare_protected_payment only/);
   assert.throws(() => mockMcpClient({ decision: "maybe" as never, solProgram: PROGRAMS.solProgram }), /allow, review or block/);
+});
+
+test("allow: the agent pays directly with one System Program transfer and creates no vault; with alwaysVault it takes the vault", async () => {
+  const { svm, run, balance } = chain();
+  const create = await createIx();
+  const { mcp } = server({ prepare: () => prepared(wireOf(PAYER, [create], svm.latestBlockhash()), create.vault, "allow") });
+  const plan = await planPayment(mcp, REQUEST, PROGRAMS);
+  assert.deepEqual({ status: plan.status, verdict: plan.verdict }, { status: "direct", verdict: "allow" });
+  const wire = directTransferWire({ payer: PAYER, recipient: RECIPIENT, lamports: AMOUNT, blockhash: svm.latestBlockhash() });
+  const tx = parseLegacyTransaction(wire);
+  assert.deepEqual([tx.signaturesNeeded, tx.feePayer, tx.instructions.length], [1, PAYER, 1]);
+  assert.equal(tx.instructions[0]!.program, SYSTEM_PROGRAM_ADDRESS);
+  assert.deepEqual(tx.instructions[0]!.accounts, [PAYER, RECIPIENT]);
+  assert.equal(Buffer.from(tx.instructions[0]!.data).toString("hex"), "020000008096980000000000");
+  const before = balance(PAYER);
+  assert.equal(run(wire), "ok");
+  assert.equal(balance(RECIPIENT), AMOUNT, "the recipient holds the amount at once");
+  assert.equal(before - balance(PAYER), AMOUNT + 5_000n);
+  assert.equal(balance(create.vault), 0n, "no vault");
+  assert.throws(() => directTransferWire({ payer: PAYER, recipient: RECIPIENT, lamports: 0n, blockhash: BLOCKHASH }), /above 0/);
+  const viaVault = await planPayment(mcp, { ...REQUEST, alwaysVault: true }, PROGRAMS);
+  assert.equal(viaVault.status, "ready");
+  // review is never paid directly
+  const review = server({ prepare: () => prepared(wireOf(PAYER, [create], svm.latestBlockhash()), create.vault, "review") });
+  assert.equal((await planPayment(review.mcp, REQUEST, PROGRAMS)).status, "ready");
 });

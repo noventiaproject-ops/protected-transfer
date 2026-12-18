@@ -9,6 +9,8 @@
  *   node src/cli.ts cancel <vault> [--send --signer-module <file>]
  *   no key: node src/cli.ts pay --payer <wallet> --recipient <wallet> --amount <lamports> --mock-check [--mock-decision allow|review|block]
  *
+ * The verdict decides the path: allow is paid directly (one System Program transfer, SOL only, built here), review goes
+ * into the vault, block pays nothing. --always-vault pays through the vault on allow as well.
  * Without --send nothing is signed and nothing is sent: the command prints what it would sign. The signer module
  * is your code and exports `getSigner(): Promise<TransactionSigner>`; this example creates and stores no key.
  * With --mock-check no request is made: the verdict is made up on this machine and labelled as a mock, the SOL
@@ -22,6 +24,7 @@ import {
   address, createSolanaRpc, getBase58Decoder, getBase64Decoder, getTransactionDecoder, type Address, type TransactionSigner,
 } from "@solana/kit";
 import { planCancel, planPayment } from "./agent.ts";
+import { directTransferWire } from "./direct.ts";
 import type { VaultPrograms } from "./inspect.ts";
 import { mcpClient, type McpClient } from "./mcp.ts";
 import { MOCK_CHECK_NOTE, MOCK_DECISIONS, mockMcpClient, type MockDecision } from "./mock.ts";
@@ -42,7 +45,7 @@ function readArgs() {
       options: {
         recipient: { type: "string" }, amount: { type: "string" }, timer: { type: "string", default: "300" }, mint: { type: "string" },
         payer: { type: "string" }, send: { type: "boolean", default: false }, "signer-module": { type: "string" },
-        "mock-check": { type: "boolean", default: false }, "mock-decision": { type: "string" },
+        "mock-check": { type: "boolean", default: false }, "mock-decision": { type: "string" }, "always-vault": { type: "boolean", default: false },
       },
     });
   } catch (e) {
@@ -120,11 +123,22 @@ if (command === "status") {
   const tools = await mcp.tools();
   if (!tools.includes("prepare_protected_payment")) fail("this MCP server does not list prepare_protected_payment for your key", 3);
   const plan = await planPayment(mcp, {
-    payer, recipient, amount: BigInt(values.amount!), timerSeconds: Number(values.timer), mint,
+    payer, recipient, amount: BigInt(values.amount!), timerSeconds: Number(values.timer), mint, alwaysVault: values["always-vault"],
   }, PROGRAMS);
   console.log(plan.text);
   if (plan.status === "blocked") fail(`\nVerdict ${plan.verdict}: no transaction was built. The agent pays nothing.`, 1);
   if (plan.status === "refused") fail(`\nThe transaction in the answer is not the one asked for. Nothing was signed:\n${plan.problems.map((p) => `  - ${p}`).join("\n")}`, 3);
+  if (plan.status === "direct") {
+    if (mint !== null) fail("\nVerdict allow: this agent pays an allowed recipient directly, and this example builds a direct payment in SOL only. Pay the token with a transfer of your own, or add --always-vault to pay through the vault.");
+    console.log(`\nVerdict allow: the agent pays the recipient directly. No vault is created, so there is no timer and no cancel.`);
+    console.log(`Direct transfer: ${values.amount} lamports from ${payer} to ${recipient}, one System Program transfer built on this machine.`);
+    if (mock) console.log("Mock run: nothing signed, nothing sent. With a key, the same command without --mock-check asks the live server.");
+    else if (!values.send || !signer) console.log("Dry run: nothing signed, nothing sent. Add --send --signer-module <file> to send it on devnet. Add --always-vault to pay through the vault instead.");
+    else {
+      const { value: latest } = await createSolanaRpc(RPC_URL).getLatestBlockhash({ commitment: "confirmed" }).send();
+      console.log(`Paid: ${explorer(await signAndSend(directTransferWire({ payer, recipient, lamports: BigInt(values.amount!), blockhash: latest.blockhash }), signer))}`);
+    }
+  }
   if (plan.status === "ready") {
     console.log(`\nChecked before signing: one signer (${payer}), one create of the vault program, the asked recipient, amount and timer.`);
     console.log(`Vault: ${plan.vault}`);
