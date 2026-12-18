@@ -292,7 +292,7 @@ test("allow: the agent pays directly with one System Program transfer and create
   assert.throws(() => directTransferWire({ payer: PAYER, recipient: RECIPIENT, lamports: 0n, blockhash: BLOCKHASH }), /above 0/);
   const viaVault = await planPayment(mcp, { ...REQUEST, alwaysVault: true }, PROGRAMS);
   assert.equal(viaVault.status, "ready");
-  // review is never paid directly
+  // a review takes the vault, with or without the option
   const review = server({ prepare: () => prepared(wireOf(PAYER, [create], svm.latestBlockhash()), create.vault, "review") });
   assert.equal((await planPayment(review.mcp, REQUEST, PROGRAMS)).status, "ready");
 });
