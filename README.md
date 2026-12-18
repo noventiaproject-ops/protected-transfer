@@ -140,6 +140,24 @@ One payment request handled by a payment service built on the same client:
 
 After each cancel the vault was closed.
 
+## Devnet run of 18 December 2026
+
+Run by the Noventia team on devnet on 18 December 2026, on the token build that devnet runs since 16 December. One
+agent key paid as an SPL delegate of its owner's token account, with test tokens. The recipient check and the
+transaction of the vault came from the agents calls of the Noventia core on its test deployment: each request was a
+message signed by the owner's wallet or by the agent key. The agent key read the transaction before it signed: one
+signer, the vault program and the Associated Token Account program, create by a delegate, the asked amount.
+
+- test tokens for the run and SOL for the agent's fees, sent by the owner: [`43onVAD5mtLRUNrPiPouSJNPdeaSsEBVyWFU1XVDPboS2pMK6rakW5QdWFuaqKtTzfAhYfatzTM4pKiah5xu5oL8`](https://explorer.solana.com/tx/43onVAD5mtLRUNrPiPouSJNPdeaSsEBVyWFU1XVDPboS2pMK6rakW5QdWFuaqKtTzfAhYfatzTM4pKiah5xu5oL8?cluster=devnet)
+- approval of 1,100 test tokens to the agent key, signed by the owner: [`5EUKmfaZcXq6LUdN2AiCJPQz9pR5Xxv3MhguLGsCVePzRVj6S9YRCDzBHimwNs17CgpaavCj7haKBhz8sNfx1Rhk`](https://explorer.solana.com/tx/5EUKmfaZcXq6LUdN2AiCJPQz9pR5Xxv3MhguLGsCVePzRVj6S9YRCDzBHimwNs17CgpaavCj7haKBhz8sNfx1Rhk?cluster=devnet)
+- the check said allow: 5 test tokens paid directly by the agent key as the delegate: [`2bCyipoHHcxoHbd8DyuAvQ7QAbJwN5n97vRuaUjoR9zWvH4Qa2ipEunhYtqkaUihLw2iGynP4Xgi8xXigDYibHgr`](https://explorer.solana.com/tx/2bCyipoHHcxoHbd8DyuAvQ7QAbJwN5n97vRuaUjoR9zWvH4Qa2ipEunhYtqkaUihLw2iGynP4Xgi8xXigDYibHgr?cluster=devnet)
+- the check said review: create by the delegate, 1,000 test tokens into vault `692UjATpCViQ9rJvBckjfbdoRBSMjrNjkA4mf6fp6TZF`, with the owner as the vault's sender: [`4R4ithqiG6RbBcW21TsT4Nfhtvm3kpjPesWxi1TQCtbk2fHFEj6Ht6YTVfz4M5bwgctxFcgwdCpyRvzgN98cm62h`](https://explorer.solana.com/tx/4R4ithqiG6RbBcW21TsT4Nfhtvm3kpjPesWxi1TQCtbk2fHFEj6Ht6YTVfz4M5bwgctxFcgwdCpyRvzgN98cm62h?cluster=devnet)
+- cancel signed by the owner: [`2bR1mXbNDnXLgzxrgBSbkJcxhSuJpwYUSRPo4qn7DkmmLR2JoomaCmvWw4ZojFhupmBAUPS3xK1qEGg1WThDJLTB`](https://explorer.solana.com/tx/2bR1mXbNDnXLgzxrgBSbkJcxhSuJpwYUSRPo4qn7DkmmLR2JoomaCmvWw4ZojFhupmBAUPS3xK1qEGg1WThDJLTB?cluster=devnet). The 1,000 tokens returned to the owner's token account and the vault was closed.
+- revoke of the approval signed by the owner: [`2s3UKNZyLLAc9SydGqjzX5FBNMFbNkkMq1hNMSjztGdCYGh8zw6ivojdno18Zbrt3Pm1aiLra9TaturPsHB9dJUd`](https://explorer.solana.com/tx/2s3UKNZyLLAc9SydGqjzX5FBNMFbNkkMq1hNMSjztGdCYGh8zw6ivojdno18Zbrt3Pm1aiLra9TaturPsHB9dJUd?cluster=devnet). After it the token account names no delegate.
+
+The recipients were a made up address (review) and a wallet with an older history (allow). One run, test tokens, no
+outside review.
+
 ## What is proven, what is tested, what is trusted
 
 Short version: the Lean proofs are about one Lean function, `payoutStep`. No proof in this repository is about the
