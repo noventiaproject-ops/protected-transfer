@@ -207,7 +207,8 @@ export class DemoAgent {
     let lookalike: unknown;
     try {
       const r = await this.o.lookalike(this.sender, recipient);
-      risk = r.risk;
+      // Nothing found in a window that was full says nothing about the history behind it.
+      risk = r.risk === "none" && !r.scanned.complete ? "incomplete" : r.risk;
       lookalike = lookalikeEvidence(r);
     } catch (e) {
       risk = "error";

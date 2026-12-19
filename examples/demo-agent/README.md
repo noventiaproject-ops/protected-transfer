@@ -125,6 +125,7 @@ It imports the token vault builders from `../../client/src/token` and the lookal
 | `noventia.baseUrl`, `noventia.timeoutMs` | documented base, 10000 | |
 | `policy.onCheckFailure` | `"skip"` | `"skip"` or `"review"`. |
 | `policy.lookalike.high` / `.medium` / `.onFailure` | `oneStep` / `toReview` / `toReview` | `none`, `toReview`, `oneStep`, `block`. |
+| `policy.lookalike.incomplete` | `toReview` | The rule when the scan found nothing and stopped at `lookalikeMaxSignatures`: older history was not read. Raise `lookalikeMaxSignatures` for an agent with a long history. |
 | `lookalikeMaxSignatures` | 200 | How much of the agent's history the lookalike check reads. |
 | `createRecipientAta` | true | Create the recipient's ATA (idempotent; the agent pays its rent) on direct pay and on release. |
 | `logFile` | stdout | JSON lines. The readable lines go to stderr. |

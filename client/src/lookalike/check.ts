@@ -54,7 +54,11 @@ export interface CheckResult {
   sender: string;
   recipient: string;
   rule: MatchRule;
-  scanned: { signatures: number; transactions: number; newest: string | null; oldest: string | null; before?: string };
+  /**
+   * What was read. `complete` is false when the read stopped at `maxSignatures`: older history of the sender was not
+   * read, so `risk: "none"` says only that the newest transactions show nothing.
+   */
+  scanned: { signatures: number; transactions: number; newest: string | null; oldest: string | null; before?: string; complete: boolean };
   /** (a) recipient looks like one or more addresses the sender paid before. */
   lookalike: boolean;
   matches: LookalikeMatch[];
@@ -82,7 +86,8 @@ export async function checkLookalike(sender: string, recipient: string, opts: Ch
   const cluster = opts.cluster ?? "mainnet-beta";
   const reader = opts.reader ?? new SolanaReader(opts.rpc);
 
-  const sigs = (await reader.signatures(sender, maxSignatures, opts.before)).filter((s) => !s.err);
+  const listed = await reader.signatures(sender, maxSignatures, opts.before);
+  const sigs = listed.filter((s) => !s.err);
   const txs = (await reader.transactions(sigs.map((s) => s.signature))).filter((t): t is ParsedTx => t !== null);
   const transfers = txs.flatMap(extractTransfers);
   return analyse(sender, recipient, transfers, {
@@ -93,6 +98,8 @@ export async function checkLookalike(sender: string, recipient: string, opts: Ch
       newest: sigs[0]?.signature ?? null,
       oldest: sigs[sigs.length - 1]?.signature ?? null,
       ...(opts.before ? { before: opts.before } : {}),
+      // A full window can hide the payments that would show a lookalike: many small transfers to the sender fill it.
+      complete: listed.length < maxSignatures,
     },
   });
 }
@@ -175,6 +182,7 @@ export function analyse(
   if (dustFromRecipient.length) reasons.push(`recipient sent the sender ${dustFromRecipient.length} dust/fake-token transfer(s)`);
   if (spoofedPaymentsToRecipient.length) reasons.push(`${spoofedPaymentsToRecipient.length} transfer(s) in the sender's history show the sender paying the recipient although the sender did not sign them (planted history)`);
   if (matches.length && recipientPaidBefore.length) reasons.push(`sender already paid the recipient ${recipientPaidBefore.length} time(s); a test payment to a lookalike does not make it safe`);
+  if (!o.scanned.complete) reasons.push(`only the sender's newest ${o.scanned.signatures} transaction(s) were read; older history was not read`);
   const poisoned = dustFromRecipient.length > 0 || spoofedPaymentsToRecipient.length > 0;
   const risk = matches.length && poisoned ? "high" : matches.length || poisoned ? "medium" : "none";
 

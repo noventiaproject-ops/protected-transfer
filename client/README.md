@@ -191,6 +191,11 @@ const r = await checkLookalike(sender, recipient, {
 // r.risk is "high" | "medium" | "none". Each evidence row has a signature and an explorer link.
 ```
 
+`r.scanned.complete` is `false` when the read stopped at `maxSignatures`: older history of the sender was not read.
+Read `"none"` together with it. A sender who received many small transfers has a full window, and the payments
+that would show a lookalike can sit behind it. Raise `maxSignatures`, page with `before`, or treat the result as a
+reason to review.
+
 CLI (prints JSON; exit code 0 = none, 1 = medium, 3 = high):
 
 ```sh

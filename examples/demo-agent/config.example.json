@@ -6,7 +6,7 @@
   "noventia": { "timeoutMs": 10000 },
   "policy": {
     "onCheckFailure": "skip",
-    "lookalike": { "high": "oneStep", "medium": "toReview", "onFailure": "toReview" }
+    "lookalike": { "high": "oneStep", "medium": "toReview", "onFailure": "toReview", "incomplete": "toReview" }
   },
   "lookalikeMaxSignatures": 200,
   "createRecipientAta": true,

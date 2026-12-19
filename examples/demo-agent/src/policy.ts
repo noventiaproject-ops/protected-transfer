@@ -13,7 +13,8 @@
  *        "toReview" allow -> review (review and block stay)
  *        "oneStep"  allow -> review, review -> block
  *        "block"    anything -> block
- *      Defaults: high = "oneStep", medium = "toReview", lookalike check failed = "toReview".
+ *      Defaults: high = "oneStep", medium = "toReview", lookalike check failed = "toReview",
+ *      nothing found in a scan that stopped at its limit = "toReview".
  *   3. Never lower a decision: escalation only goes up (block > review > allow), and a failed check that
  *      resolves to "skip" stays "skip" whatever the lookalike says.
  *   4. Path from `chooseTransferPath`: allow with a complete read -> direct TransferChecked; review or an allow without a complete read -> token vault; block / skip -> nothing.
@@ -22,18 +23,19 @@ import { chooseTransferPath } from "../../../client/src/routing.ts";
 import type { CheckOutcome, Decision } from "./noventia.ts";
 
 export type Escalation = "none" | "toReview" | "oneStep" | "block";
-export type LookalikeRisk = "high" | "medium" | "none" | "error";
+/** "incomplete": the scan found nothing, and it stopped at its limit, so older history was not read. */
+export type LookalikeRisk = "high" | "medium" | "none" | "incomplete" | "error";
 export type FinalDecision = Decision | "skip";
 export type Action = "direct" | "vault" | "none";
 
 export interface PolicyConfig {
   onCheckFailure: "skip" | "review";
-  lookalike: { high: Escalation; medium: Escalation; onFailure: Escalation };
+  lookalike: { high: Escalation; medium: Escalation; onFailure: Escalation; incomplete?: Escalation };
 }
 
 export const DEFAULT_POLICY: PolicyConfig = {
   onCheckFailure: "skip",
-  lookalike: { high: "oneStep", medium: "toReview", onFailure: "toReview" },
+  lookalike: { high: "oneStep", medium: "toReview", onFailure: "toReview", incomplete: "toReview" },
 };
 
 const RANK: Record<Decision, number> = { allow: 0, review: 1, block: 2 };
@@ -75,6 +77,7 @@ export function decide(noventia: CheckOutcome, lookalikeRisk: LookalikeRisk, cfg
     lookalikeRisk === "high" ? cfg.lookalike.high
     : lookalikeRisk === "medium" ? cfg.lookalike.medium
     : lookalikeRisk === "error" ? cfg.lookalike.onFailure
+    : lookalikeRisk === "incomplete" ? cfg.lookalike.incomplete ?? "toReview"
     : "none";
   let final: FinalDecision = base;
   if (base !== "skip") {

@@ -432,6 +432,17 @@ test("lookalike escalation on the agent's own history: high allow->review, high 
   assert.equal(e.policy.final, "review");
   assert.equal(cap3.records()[0].lookalike.error, "rpc down");
 
+  // a scan that found nothing and stopped at its limit -> "toReview": older history was not read
+  const full = { signatures: 200, transactions: 200, newest: null, oldest: null, complete: false };
+  const nothing = { sender: AGENT, recipient: ALLOW_TO, rule: { prefix: 3, suffix: 3 }, scanned: full, lookalike: false, matches: [], dustFromRecipient: [], spoofedPaymentsToRecipient: [], recipientPaidBefore: [], otherLookalikeSenders: [], risk: "none" as const, reasons: [] };
+  const { agent: ag4 } = await agentFor(svm, { [ALLOW_TO]: "allow" }, { lookalike: async () => nothing as any });
+  const f = await ag4.pay(ALLOW_TO, "1");
+  assert.equal(f.policy.base, "allow");
+  assert.equal(f.policy.final, "review");
+  assert.ok(f.policy.why.some((w) => w.includes("lookalike incomplete")));
+  const { agent: ag5 } = await agentFor(svm, { [ALLOW_TO]: "allow" }, { lookalike: async () => ({ ...nothing, scanned: { ...full, complete: true } }) as any });
+  assert.equal((await ag5.pay(ALLOW_TO, "1")).policy.final, "allow");
+
   // pure policy table: never lowers, "skip" stays "skip"
   const ok = (d: "allow" | "review" | "block") => ({ ok: true as const, decision: d, complete: true, reasons: [], raw: {} });
   assert.equal(decide(ok("block"), "none").final, "block");
