@@ -302,7 +302,7 @@ test("error texts: the RPC shapes are read, other failures give null, and every 
   assert.equal(explainVaultError({ InstructionError: [0, { Custom: 6001 }] }), null, "a code of some other program");
   const all = [...allVaultErrorTexts(), ...Object.values(VAULT_ERROR_TEXT_BY_OPERATION).flatMap((m) => Object.entries(m!).map(([code, e]) => ({ code, ...e! })))];
   assert.equal(allVaultErrorTexts().length, Object.keys(VAULT_ERROR_TEXT).length);
-  assert.equal(Object.keys(VAULT_ERROR_TEXT).length, 17);
+  assert.equal(Object.keys(VAULT_ERROR_TEXT).length, 19);
   for (const t of all) {
     for (const s of [t.title, t.message, t.nextStep]) {
       assert.ok(s.length > 0 && !/[!—–]|\b(never|safe|scam|secure)\b/i.test(s), `${t.code}: "${s}"`);

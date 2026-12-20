@@ -17,7 +17,7 @@ import {
 import { Clock, FailedTransactionMetadata, LiteSVM } from "litesvm";
 import {
   canCancel, canReclaim, canRelease, decodeVault, getReclaimInstruction, RECLAIM_DELAY_SECONDS, fetchVault, findVaultAddress, getCancelInstruction, getCreateInstruction,
-  getReleaseInstruction, getVaultRent, SYSTEM_PROGRAM_ADDRESS, VAULT_SIZE, MIN_AMOUNT_LAMPORTS, getMinimumAmount,
+  getReleaseInstruction, getVaultRent, SYSTEM_PROGRAM_ADDRESS, VAULT_SIZE, MIN_AMOUNT_LAMPORTS, MAX_AMOUNT_LAMPORTS, getMinimumAmount,
 } from "../src/sol/index.ts";
 
 const SO = new URL("../../program/build/protected_transfer.so", import.meta.url);
@@ -162,7 +162,9 @@ test("client-side validation mirrors the program limits", async () => {
   await assert.rejects(getCreateInstruction({ ...base, delaySeconds: 86_401n }), /delay/);
   await assert.rejects(getCreateInstruction({ ...base, recipient: SENDER }), /recipient/);
   await assert.rejects(getCreateInstruction({ ...base, nonce: -1 }), /nonce/);
-  await assert.rejects(getCreateInstruction({ ...base, amount: 2n ** 64n - 1n, rentLamports: 2n }), /overflow/);
+  await assert.rejects(getCreateInstruction({ ...base, amount: 2n ** 64n - 1n, rentLamports: 2n }), /above the maximum/);
+  await assert.rejects(getCreateInstruction({ ...base, amount: MAX_AMOUNT_LAMPORTS + 1n }), /above the maximum/);
+  assert.equal((await getCreateInstruction({ ...base, amount: MAX_AMOUNT_LAMPORTS })).accounts!.length, 5);
   await assert.rejects(getCreateInstruction({ ...base, rentLamports: 0n }), /rentLamports is 0.*getVaultRent/);
   await assert.rejects(getCreateInstruction({ ...base, rentLamports: 999n, rentExemptMinimum: 1000n }), /rentLamports 999 is below the rent-exempt minimum 1000/);
   assert.ok(await getCreateInstruction({ ...base, rentLamports: 1000n, rentExemptMinimum: 1000n }));

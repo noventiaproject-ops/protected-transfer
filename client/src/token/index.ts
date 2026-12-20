@@ -38,7 +38,7 @@ import {
   type Instruction,
   type TransactionSigner,
 } from "@solana/kit";
-import { assertRentCovers, OP, RECLAIM_DELAY_SECONDS, resolveDelaySeconds, SYSTEM_PROGRAM_ADDRESS, type AddressOrSigner } from "../sol/index.ts";
+import { assertRentCovers, findPauseAddress, OP, RECLAIM_DELAY_SECONDS, resolveDelaySeconds, SYSTEM_PROGRAM_ADDRESS, type AddressOrSigner } from "../sol/index.ts";
 
 export const TOKEN_PROGRAM_ADDRESS = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA" as Address;
 export const TOKEN_2022_PROGRAM_ADDRESS = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb" as Address;
@@ -184,6 +184,7 @@ export async function getTokenCreateInstruction(p: TokenCreateParams): Promise<I
       { address: vaultTokenAccount, role: AccountRole.WRITABLE },
       { address: SYSTEM_PROGRAM_ADDRESS, role: AccountRole.READONLY },
       tokenMeta,
+      { address: (await findPauseAddress({ programId: p.programId }))[0], role: AccountRole.READONLY },
     ],
     data,
     state,
@@ -257,6 +258,7 @@ export async function getTokenCreateDelegatedInstruction(p: TokenCreateDelegated
       { address: vaultTokenAccount, role: AccountRole.WRITABLE },
       { address: SYSTEM_PROGRAM_ADDRESS, role: AccountRole.READONLY },
       tokenMeta,
+      { address: (await findPauseAddress({ programId: p.programId }))[0], role: AccountRole.READONLY },
     ],
     data,
     state,

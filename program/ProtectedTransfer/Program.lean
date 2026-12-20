@@ -5,8 +5,10 @@
 
   A sender locks SOL in a per-transfer PDA vault for a short timer.
     op 0 Create  {nonce:u32, bump:u8, amount:u64, delay:u64, rent:u64}
-         accounts: sender (S,W), vault (W), recipient, system program
+         accounts: sender (S,W), vault (W), recipient, system program, pause account
          amount >= minAmount (1,000,000 lamports), else Custom(1)
+         amount <= maxAmount (5,000,000,000 lamports), else Custom(3)
+         new creates paused (ProtectedTransfer/Pause.lean), else Custom(2)
          vault = PDA([nonce_le4, sender, bump]) of this program. The PDA is *proven* by the
          runtime because Allocate/Assign are invoked with those signer seeds.
     op 1 Cancel  (only the sender, only before the timer ends) -> all lamports back to sender
@@ -15,10 +17,13 @@
          accounts: vault (W), recipient (W), sender (W)
     op 3 Reclaim (only the sender, only once releaseAt + 7 days has passed and nobody released)
          -> all lamports back to sender; accounts: sender (S,W), vault (W)
+    op 5 SetPause, op 6 SetGuardian: the pause for new creates (ProtectedTransfer/Pause.lean).
+         Cancel, release and reclaim do not read it.
   Declared id: the entrypoint first requires the runtime program id to equal the devnet id in
   ProtectedTransfer/DeclaredId.lean (`checkSolProgramId`), else IncorrectProgramId.
   Every account slot must be a non-duplicate entry (no aliasing is legitimate in any instruction).
-  Noventia holds no key and has no role: there is no admin, no fee, no upgrade path in the code.
+  No key can move or hold a vault's funds: there is no fee and no admin over a vault. The one switch is
+  the pause for new creates, held by the program's upgrade authority and a guardian it may name.
 
   Vault layout (vSize = 96 bytes):
     [0..8]   magic "NOVPTV01"   [8..40] sender   [40..72] recipient
@@ -27,6 +32,7 @@
 -/
 import LeanSVM
 import ProtectedTransfer.DeclaredId
+import ProtectedTransfer.Pause
 
 open LeanSVM
 open LeanSVM.CPI
@@ -53,6 +59,12 @@ abbrev reclaimDelay : UInt64 := 7 * 86400
 abbrev minAmount : UInt64 := 1000000
 /-- `ProgramError::Custom(1)`: `amount` is below `minAmount`. -/
 abbrev errAmountBelowMinimum : UInt64 := 1
+/-- Largest SOL `amount` `create` accepts: 5,000,000,000 lamports (5 SOL). A ceiling for the capped beta
+    that also binds a transaction built by hand; the service's own limit per vault is lower and in US
+    dollars. It is lifted by a later build. -/
+abbrev maxAmount : UInt64 := 5000000000
+/-- `ProgramError::Custom(3)`: `amount` is above `maxAmount`. -/
+abbrev errAmountAboveMaximum : UInt64 := 3
 
 abbrev opCreate  : UInt8 := 0
 abbrev opCancel  : UInt8 := 1
@@ -123,14 +135,19 @@ def payoutStep (op : UInt8) (senderOk : Bool) (now releaseAt amount vaultLamport
   let vault ← AccountView.nextCursor sender
   let recip ← AccountView.nextCursor vault
   let sysProg ← AccountView.nextCursor recip
+  let pause ← AccountView.nextCursor sysProg
   AccountView.requireNonDup sender
   AccountView.requireNonDup vault
   AccountView.requireNonDup recip
   AccountView.requireNonDup sysProg
+  -- new creates only: no other instruction takes the pause account
+  Pause.requireNotPaused pause progId false
   SolanaM.require (← AccountView.isSigner sender) Err.missingRequiredSignature
   SolanaM.require (← AccountView.isWritable sender) Err.invalidAccountData
   SolanaM.require (← AccountView.isWritable vault) Err.invalidAccountData
   SolanaM.require (!(← pubkeyEq (AccountView.keyPtr sender) (AccountView.keyPtr recip))) Err.invalidArgument
+  -- the pause account's own seeds are ["PAUS", program id, bump]: no vault may be seeded by the program id
+  SolanaM.require (!(← pubkeyEq (AccountView.keyPtr sender) progId)) Err.invalidArgument
   checkSystemProg sysProg
   let nonce ← loadU32 ixPtr 1
   let bump ← loadU8 ixPtr 5
@@ -139,6 +156,7 @@ def payoutStep (op : UInt8) (senderOk : Bool) (now releaseAt amount vaultLamport
   let rent ← loadU64 ixPtr 24
   SolanaM.require (amount > 0) Err.invalidArgument
   SolanaM.require (amount >= minAmount) errAmountBelowMinimum
+  SolanaM.require (amount <= maxAmount) errAmountAboveMaximum
   SolanaM.require (delay > 0 && delay <= maxDelay) Err.invalidArgument
   let now ← readUnixTime
   let releaseAt ← checkedAdd64 now delay
@@ -187,7 +205,7 @@ def entrypoint (input : Ptr) : SolanaM Unit := do
   SolanaM.require (ix.len >= 1) Err.invalidInstructionData
   let op ← loadU8 ix.ptr 0
   if op == opCreate then
-    SolanaM.require (n >= 4) Err.notEnoughAccountKeys
+    SolanaM.require (n >= 5) Err.notEnoughAccountKeys
     create a0 progId ix.ptr ix.len
   else if op == opCancel then
     SolanaM.require (n >= 2) Err.notEnoughAccountKeys
@@ -198,6 +216,12 @@ def entrypoint (input : Ptr) : SolanaM Unit := do
   else if op == opReclaim then
     SolanaM.require (n >= 2) Err.notEnoughAccountKeys
     cancel a0 progId opReclaim
+  else if op == Pause.opSetPause then
+    SolanaM.require (n >= 4) Err.notEnoughAccountKeys
+    Pause.setPause a0 progId ix.ptr ix.len false
+  else if op == Pause.opSetGuardian then
+    SolanaM.require (n >= 4) Err.notEnoughAccountKeys
+    Pause.setGuardian a0 progId ix.ptr ix.len false
   else
     SolanaM.fail Err.invalidInstructionData
 

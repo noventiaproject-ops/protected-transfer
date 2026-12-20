@@ -71,11 +71,25 @@ export const RECLAIM_DELAY_SECONDS = 7n * 86_400n;
 export const MIN_AMOUNT_LAMPORTS = 1_000_000n;
 /** `ProgramError::Custom(1)`: the program's "amount below minimum" error. */
 export const ERR_AMOUNT_BELOW_MINIMUM = 1;
+/**
+ * Largest SOL `amount` the program accepts: mirrors `maxAmount` in program/ProtectedTransfer/Program.lean
+ * (5 SOL; the program rejects more with `Custom(3)`). A ceiling for the capped beta. A service in front of
+ * the program may hold a lower limit of its own.
+ */
+export const MAX_AMOUNT_LAMPORTS = 5_000_000_000n;
+/** `ProgramError::Custom(3)`: the program's "amount above maximum" error (SOL program only). */
+export const ERR_AMOUNT_ABOVE_MAXIMUM = 3;
+/** `ProgramError::Custom(2)`: new creates are paused. Cancel, release and reclaim are not affected. */
+export const ERR_CREATES_PAUSED = 2;
+/** "NOVPAUS1": first 8 bytes of a made pause account. */
+export const PAUSE_MAGIC = new TextEncoder().encode("NOVPAUS1");
+export const PAUSE_SIZE = 48;
+export const UPGRADEABLE_LOADER_ADDRESS = "BPFLoaderUpgradeab1e11111111111111111111111" as Address;
 
 /** "NOVPTV01" — first 8 bytes of a live vault; zeroed once the vault is cancelled or released. */
 export const VAULT_MAGIC = new TextEncoder().encode("NOVPTV01");
 
-export const OP = { create: 0, cancel: 1, release: 2, reclaim: 3 } as const;
+export const OP = { create: 0, cancel: 1, release: 2, reclaim: 3, setPause: 5, setGuardian: 6 } as const;
 
 export type AddressOrSigner = Address | TransactionSigner;
 const addr = (a: AddressOrSigner): Address => (typeof a === "string" ? a : a.address);
@@ -113,6 +127,93 @@ export async function findVaultAddress(p: { programId: Address; sender: Address;
   return [vault, bump] as const;
 }
 
+/**
+ * The pause account of a program: PDA(["PAUS", program id], programId). Every create names it as its last
+ * account. It may not exist yet: then creates are not paused.
+ */
+export async function findPauseAddress(p: { programId: Address }): Promise<readonly [Address, number]> {
+  const [pause, bump] = await getProgramDerivedAddress({
+    programAddress: p.programId,
+    seeds: [new TextEncoder().encode("PAUS"), getAddressEncoder().encode(p.programId)],
+  });
+  return [pause, bump] as const;
+}
+
+/** The program data account of an upgradeable program, where its upgrade authority is written. */
+export async function findProgramDataAddress(p: { programId: Address }): Promise<Address> {
+  const [data] = await getProgramDerivedAddress({ programAddress: UPGRADEABLE_LOADER_ADDRESS, seeds: [getAddressEncoder().encode(p.programId)] });
+  return data;
+}
+
+export interface PauseState {
+  /** True while new creates are refused. */
+  paused: boolean;
+  /** The one key besides the upgrade authority that may pause; null when none is named. */
+  guardian: Address | null;
+}
+
+/** Decode a pause account; null when the data is no made pause account. */
+export function decodePause(data: Uint8Array): PauseState | null {
+  if (data.length !== PAUSE_SIZE) return null;
+  for (let i = 0; i < 8; i++) if (data[i] !== PAUSE_MAGIC[i]) return null;
+  const g = data.subarray(16, 48);
+  return { paused: data[8] !== 0, guardian: g.every((b) => b === 0) ? null : getAddressDecoder().decode(g) };
+}
+
+/**
+ * Read the pause state of a program. An account that was not made yet, or is not owned by the program, reads as
+ * not paused with no guardian: the same rule the program applies.
+ */
+export async function fetchPause(rpc: Pick<VaultRpc, "getAccountInfo">, programId: Address): Promise<PauseState> {
+  const [pause] = await findPauseAddress({ programId });
+  const { value } = await rpc.getAccountInfo(pause, { encoding: "base64" }).send();
+  if (value === null || value.owner !== programId) return { paused: false, guardian: null };
+  const raw = Uint8Array.from(atob(value.data[0]), (c) => c.charCodeAt(0));
+  return decodePause(raw) ?? { paused: false, guardian: null };
+}
+
+/**
+ * SetPause (op 5): `paused: true` may be signed by the upgrade authority or the guardian; `paused: false` by the
+ * upgrade authority only. `rentLamports` (rent-exempt minimum of 48 bytes) is paid by the signer only when the
+ * pause account is made, on first use.
+ */
+export async function getSetPauseInstruction(p: { programId: Address; signer: AddressOrSigner; paused: boolean; rentLamports: bigint }): Promise<Instruction> {
+  const [pause] = await findPauseAddress({ programId: p.programId });
+  const data = new Uint8Array(16);
+  data[0] = OP.setPause;
+  data[1] = p.paused ? 1 : 0;
+  new DataView(data.buffer).setBigUint64(8, u64(p.rentLamports, "rentLamports"), true);
+  return {
+    programAddress: p.programId,
+    accounts: [
+      signerMeta(p.signer),
+      { address: pause, role: AccountRole.WRITABLE },
+      { address: await findProgramDataAddress({ programId: p.programId }), role: AccountRole.READONLY },
+      { address: SYSTEM_PROGRAM_ADDRESS, role: AccountRole.READONLY },
+    ],
+    data,
+  };
+}
+
+/** SetGuardian (op 6): the upgrade authority names the one other key that may pause; `guardian: null` removes it. */
+export async function getSetGuardianInstruction(p: { programId: Address; authority: AddressOrSigner; guardian: Address | null; rentLamports: bigint }): Promise<Instruction> {
+  const [pause] = await findPauseAddress({ programId: p.programId });
+  const data = new Uint8Array(48);
+  data[0] = OP.setGuardian;
+  new DataView(data.buffer).setBigUint64(8, u64(p.rentLamports, "rentLamports"), true);
+  if (p.guardian !== null) data.set(getAddressEncoder().encode(p.guardian), 16);
+  return {
+    programAddress: p.programId,
+    accounts: [
+      signerMeta(p.authority),
+      { address: pause, role: AccountRole.WRITABLE },
+      { address: await findProgramDataAddress({ programId: p.programId }), role: AccountRole.READONLY },
+      { address: SYSTEM_PROGRAM_ADDRESS, role: AccountRole.READONLY },
+    ],
+    data,
+  };
+}
+
 export interface CreateParams {
   programId: Address;
   sender: AddressOrSigner;
@@ -144,10 +245,14 @@ export async function getCreateInstruction(p: CreateParams): Promise<Instruction
   if (p.amount < min) {
     throw new RangeError(`amount ${p.amount} is below the minimum ${min} lamports (program minimum ${MIN_AMOUNT_LAMPORTS}; rent-exempt minimum of an empty recipient account)`);
   }
+  if (p.amount > MAX_AMOUNT_LAMPORTS) {
+    throw new RangeError(`amount ${p.amount} is above the maximum ${MAX_AMOUNT_LAMPORTS} lamports the program accepts in one vault`);
+  }
   const delaySeconds = resolveDelaySeconds(p.delaySeconds);
   assertRentCovers(u64(p.rentLamports, "rentLamports"), p.rentExemptMinimum, `${VAULT_SIZE}-byte vault account`, "getVaultRent(rpc)");
   if (p.amount + p.rentLamports > 0xffff_ffff_ffff_ffffn) throw new RangeError("amount + rent overflows u64");
   const [vault, bump] = await findVaultAddress({ programId: p.programId, sender, nonce: p.nonce });
+  const [pause] = await findPauseAddress({ programId: p.programId });
 
   const data = new Uint8Array(32);
   const dv = new DataView(data.buffer);
@@ -165,6 +270,7 @@ export async function getCreateInstruction(p: CreateParams): Promise<Instruction
       { address: vault, role: AccountRole.WRITABLE },
       { address: p.recipient, role: AccountRole.READONLY },
       { address: SYSTEM_PROGRAM_ADDRESS, role: AccountRole.READONLY },
+      { address: pause, role: AccountRole.READONLY },
     ],
     data,
     vault,

@@ -13,7 +13,7 @@ Status: devnet prototype. No third-party audit. Nothing is deployed on mainnet. 
 
 Each program checks at its entrypoint that it runs at its declared address and fails with `IncorrectProgramId` anywhere else. Token-2022 mints and accounts are refused.
 
-The programs have no admin instruction, no fee instruction, no configuration account and no global state. Every vault is independent.
+The programs have no fee instruction and no configuration of amounts, delays or recipients. Each program has one piece of global state: a pause account that can stop new creates. Cancel, release and reclaim do not read it, so a vault that exists always runs to its end. See [Pause for new creates](#pause-for-new-creates).
 
 ## Roles
 
@@ -98,8 +98,9 @@ Accounts:
 | 1 | vault | W | must be the PDA of `[nonce, sender]` with `bump`; must not exist yet with data |
 | 2 | recipient | none | any address other than the sender |
 | 3 | System Program | none | `11111111111111111111111111111111` |
+| 4 | pause | none | must be the pause address of the program; when it was made and its flag is set, the create fails with `Custom(2)` |
 
-Rules: `amount >= 1,000,000` lamports, `1 <= delay <= 86,400`. `rent` is the rent-exempt minimum for a 96 byte account, which the caller reads from `getMinimumBalanceForRentExemption(96)`.
+Rules: `1,000,000 <= amount <= 5,000,000,000` lamports (5 SOL), `1 <= delay <= 86,400`. `rent` is the rent-exempt minimum for a 96 byte account, which the caller reads from `getMinimumBalanceForRentExemption(96)`.
 
 Effect: the sender pays `amount + rent` into the vault through a System Program transfer. The vault is allocated (96 bytes), assigned to the program and written.
 
@@ -158,6 +159,9 @@ Same tags and the same 32 byte `create` data layout as the SOL vault. Here `amou
 | 5 | vault token account | W | SPL token account of `mint` whose owner is the state PDA, initialized, balance 0, no delegate, no close authority, not wrapped SOL |
 | 6 | System Program | none | fixed address |
 | 7 | Token Program | none | `TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA` |
+| 8 | pause | none | as in the SOL `create` |
+
+The token program has no amount ceiling of its own: token amounts have no common unit on chain. A service in front of the program can hold a limit in a currency.
 
 The vault token account must exist before `create`. Create it in an earlier instruction of the same transaction, for example with the Associated Token Account program for owner = state PDA. Its rent is paid by whoever creates it and returns to the sender when the vault closes.
 
@@ -180,6 +184,7 @@ The data is the 32 bytes of `create` with tag 4. An SPL delegate signs in place 
 | 6 | vault token account | W | as in `create` |
 | 7 | System Program | none | fixed address |
 | 8 | Token Program | none | `TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA` |
+| 9 | pause | none | as in the SOL `create` |
 
 Effect: the authority pays `rent` into the state account, the state is allocated and assigned with the seeds `[nonce, owner, bump]`, and `amount` tokens move from the owner token account to the vault token account with `TransferChecked`, authorised by the authority's signer flag. The SPL Token program accepts that transfer when the authority is the approved delegate of the owner token account and the remaining delegated amount covers `amount`. Without an `Approve`, above the delegated amount, or after a `Revoke`, the transfer fails and the whole transaction is rolled back.
 
@@ -255,7 +260,7 @@ Compute units measured in LiteSVM against the builds recorded in REVIEW.md §0: 
 
 ## Errors
 
-The programs return standard Solana program errors and one custom code.
+The programs return standard Solana program errors and three custom codes.
 
 | Error | When |
 | --- | --- |
@@ -265,6 +270,8 @@ The programs return standard Solana program errors and one custom code.
 | `MissingRequiredSignature` | `create` without the sender's signer flag. Cancel or reclaim where the account in slot 0 is not the stored sender or did not sign. |
 | `InvalidArgument` | Sender equals recipient; amount 0; delay outside 1 to 86,400; cancel at or after `releaseAt`; release before `releaseAt`; reclaim before `releaseAt + 604,800`; release with a recipient or sender account that differs from the stored one; token cancel, release or reclaim with a sender account that differs from the stored one. |
 | `Custom(1)` | SOL `create` with an amount below 1,000,000 lamports. |
+| `Custom(2)` | A create while new creates are paused. |
+| `Custom(3)` | SOL `create` with an amount above 5,000,000,000 lamports. |
 | `InvalidAccountData` | The same account in two slots; an account that must be writable is not marked writable; wrong data size; a token account with the wrong mint or owner or not initialized; a vault token account that is not empty or has a delegate or close authority; a mint or vault token account that differs from the stored one. |
 | `IllegalOwner` | The vault or state account is not owned by the program; a mint or token account is not owned by the classic SPL Token program. |
 | `UninitializedAccount` | The vault or state account has no magic value: it was closed or was not created by the program. |
@@ -314,6 +321,28 @@ The full statement is in the [README](../README.md#what-is-proven-what-is-tested
 
 Known gaps, in addition to the list in the README: a vault at a non-canonical bump, a second `create` at the address of a closed vault, a frozen vault token account and a closed recipient token account are untested.
 
+## Pause for new creates
+
+Each program has one pause account at the address derived from the seeds `"PAUS"` and the program id. The address is compiled into the program, and every create names it as its last account. An account that was not made yet reads as not paused.
+
+| Offset | Size | Field |
+| --- | --- | --- |
+| 0 | 8 | magic `NOVPAUS1` |
+| 8 | 1 | paused: 0 or 1 |
+| 9 | 7 | zero |
+| 16 | 32 | guardian, all zero when none is named |
+
+Two instructions write it. Both take the same accounts: signer (S, W), pause (W), the program data account of the program, System Program. The account is made on the first of them, and the signer pays its rent then.
+
+| Tag | Data | Who may sign |
+| --- | --- | --- |
+| 5, set pause | flag (u8) at offset 1, rent (u64) at offset 8 | flag 1: the upgrade authority or the guardian. Flag 0: the upgrade authority. |
+| 6, set guardian | rent (u64) at offset 8, guardian key at offset 16 (all zero removes it) | the upgrade authority |
+
+The upgrade authority is read on chain from the program data account, so the pause has the same holder as the upgrade right and moves with it. A program whose upgrade authority was removed can no longer be paused or resumed by anyone other than a guardian named before, who can pause.
+
+What the pause can do: refuse new creates. What it cannot do: touch a vault, change a recipient, an amount or a timer, or stop a cancel, a release or a reclaim. Those instructions do not take the pause account.
+
 ## Versioning
 
-The programs carry no version field in instructions. The magic values (`NOVPTV01`, `NOPTKT01`) identify the account layouts described here. A change of layout would use new magic values. While the programs are upgradeable, check the on-chain bytes against this repository as the README describes before relying on this document.
+The programs carry no version field in instructions. The magic values (`NOVPTV01`, `NOPTKT01`) identify the account layouts described here. A change of layout would use new magic values. The version with the pause account and the SOL ceiling changed the account list of every create: a create built for the earlier version fails with `NotEnoughAccountKeys`. While the programs are upgradeable, check the on-chain bytes against this repository as the README describes before relying on this document.

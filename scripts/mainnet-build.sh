@@ -75,6 +75,9 @@ git archive HEAD | tar -x -C "$work"
 say "[2/6] declared ids for $cluster"
 python3 "$ROOT/scripts/gen-declared-id.py" --cluster "$cluster" --sol-program "$sol" --token-program "$tok" \
   --out "$work/program/ProtectedTransfer/DeclaredId.lean"
+# the pause account and the program data account are derived from the ids, so they are written with them
+python3 "$ROOT/scripts/gen-pause-ids.py" --cluster "$cluster" --sol-program "$sol" --token-program "$tok" \
+  --out "$work/program/ProtectedTransfer/PauseIds.lean"
 python3 - "$work/config/devnet-program-ids.json" "$out/$cluster-program-ids.json" "$cluster" "$sol" "$tok" <<'PY'
 import json, sys
 harness, outp, cluster, sol, tok = sys.argv[1:]

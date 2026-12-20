@@ -29,8 +29,11 @@ programs are tested. See [what is proven, tested and trusted](#what-is-proven-wh
   recipient's token account is frozen.
 - **Two programs**: `protected_transfer.so` (SOL) and `protected_transfer_token.so` (classic SPL Token,
   `TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA`; Token-2022 and any other token program are rejected).
-- The program code has no admin instruction, no fee and no upgrade instruction. The deployment is a separate matter,
-  see the next section.
+- The program code has no fee and no upgrade instruction. It has one switch: the holder of the upgrade authority
+  (or a guardian that holder names) can pause new creates. A vault that exists is out of its reach: cancel, release
+  and reclaim do not read the switch. One SOL vault takes at most 5 SOL. See
+  [docs/vault-protocol.md](docs/vault-protocol.md#pause-for-new-creates). The deployment is a separate matter, see
+  the next section.
 
 An off-chain lookalike check (`client/src/lookalike`) reads a sender's recent history over public RPC and flags a
 recipient that shares the first and last characters with an address the sender paid before. A TypeScript example

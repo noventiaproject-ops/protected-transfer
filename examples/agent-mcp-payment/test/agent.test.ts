@@ -185,7 +185,7 @@ test("the parser reads what the vault client writes: one signer, the program and
   const good = await createIx();
   const tx = parseLegacyTransaction(Uint8Array.from(Buffer.from(wireOf(PAYER, [good]), "base64")));
   assert.deepEqual({ n: tx.signaturesNeeded, payer: tx.feePayer, programs: tx.instructions.map((i) => i.program), accounts: tx.instructions[0]!.accounts },
-    { n: 1, payer: PAYER, programs: [PROGRAMS.solProgram], accounts: [PAYER, good.vault, RECIPIENT, SYSTEM_PROGRAM_ADDRESS] });
+    { n: 1, payer: PAYER, programs: [PROGRAMS.solProgram], accounts: [PAYER, good.vault, RECIPIENT, SYSTEM_PROGRAM_ADDRESS, good.accounts![4]!.address] });
   assert.deepEqual(tx.instructions[0]!.data, Uint8Array.from(good.data!));
 });
 

@@ -75,6 +75,29 @@ fn setup(e: &mut Env, nonce: u32) -> T {
     let vta = mk_ta(e, &mint, &st, 0);
     T { s, r, mint, sta, rta, st, bump, vta }
 }
+/// The upgradeable loader: the owner of every program data account.
+fn loader() -> Address { Address::from_str("BPFLoaderUpgradeab1e11111111111111111111111").unwrap() }
+/// The pause account of a program: seeds ["PAUS", program id] (ProtectedTransfer/PauseIds.lean holds the same address).
+fn pause_of(prog: &Address) -> Address { Address::find_program_address(&[b"PAUS", prog.as_ref()], prog).0 }
+fn progdata_of(prog: &Address) -> Address { Address::find_program_address(&[prog.as_ref()], &loader()).0 }
+/// Write `authority` as the upgrade authority in the program data account, keeping the program bytes when
+/// LiteSVM made one. No key is involved: signature checks are off and the authority is a test address.
+fn set_upgrade_authority(svm: &mut LiteSVM, prog: &Address, authority: &Address) {
+    let pd = progdata_of(prog);
+    let mut acc = svm.get_account(&pd).unwrap_or(Account { lamports: 1_000_000_000, data: vec![], owner: loader(), executable: false, rent_epoch: 0 });
+    if acc.data.len() < 45 { acc.data.resize(45, 0); }
+    acc.data[0..4].copy_from_slice(&3u32.to_le_bytes());
+    acc.owner = loader();
+    acc.data[12] = 1; acc.data[13..45].copy_from_slice(authority.as_ref());
+    svm.set_account(pd, acc).unwrap();
+}
+fn set_pause_ix(e: &Env, who: &Address, flag: u8) -> Instruction {
+    let mut d = vec![0u8; 16]; d[0] = 5; d[1] = flag; d[8..16].copy_from_slice(&e.svm.minimum_balance_for_rent_exemption(48).to_le_bytes());
+    Instruction { program_id: e.prog, data: d, accounts: vec![
+        AccountMeta::new(*who, true), AccountMeta::new(pause_of(&e.prog), false),
+        AccountMeta::new_readonly(progdata_of(&e.prog), false), AccountMeta::new_readonly(SYS, false)] }
+}
+fn paused(e: &Env) -> Option<u8> { e.svm.get_account(&pause_of(&e.prog)).filter(|a| a.owner == e.prog && a.data.len() == 48).map(|a| a.data[8]) }
 fn create_ix(e: &Env, t: &T, nonce: u32, vta: &Address, amount: u64, delay: u64) -> Instruction {
     create_ix_with(e, t, nonce, &t.mint, &t.sta, vta, tok(), amount, delay)
 }
@@ -85,7 +108,8 @@ fn create_ix_with(e: &Env, t: &T, nonce: u32, mint: &Address, sta: &Address, vta
     Instruction { program_id: e.prog, data: d, accounts: vec![
         AccountMeta::new(t.s, true), AccountMeta::new(t.st, false), AccountMeta::new_readonly(t.r, false),
         AccountMeta::new_readonly(*mint, false), AccountMeta::new(*sta, false), AccountMeta::new(*vta, false),
-        AccountMeta::new_readonly(SYS, false), AccountMeta::new_readonly(tp, false)] }
+        AccountMeta::new_readonly(SYS, false), AccountMeta::new_readonly(tp, false),
+        AccountMeta::new_readonly(pause_of(&e.prog), false)] }
 }
 fn cancel_ix(e: &Env, t: &T, who: &Address, dest: &Address) -> Instruction { cancel_ix_with(e, t, who, &t.mint, &t.vta, dest) }
 fn cancel_ix_with(e: &Env, t: &T, who: &Address, mint: &Address, vta: &Address, dest: &Address) -> Instruction {
@@ -332,6 +356,41 @@ fn main() {
         check("token_create_at_other_program_id_rejected", res.as_ref().err().map_or(false, |m| m.contains("IncorrectProgramId")) && tbal(&e, &t.sta) == 100_000_000 && tbal(&e, &t.vta) == 0, format!("{:?}", res));
         let res = tx!(e, &t.s, cancel_ix(&e, &t, &t.s, &t.sta));
         check("token_cancel_at_other_program_id_rejected", res.as_ref().err().map_or(false, |m| m.contains("IncorrectProgramId")), format!("{:?}", res));
+    }
+    // 8. the pause: new token creates stop; cancel and release of vaults made before it go on
+    {
+        let mut e = env();
+        let (t1, t2, t3) = (setup(&mut e, 70), setup(&mut e, 71), setup(&mut e, 72));
+        let (auth, x) = (Address::new_unique(), Address::new_unique());
+        fund(&mut e, &auth, 1_000_000_000); fund(&mut e, &x, 1_000_000_000);
+        let prog = e.prog;
+        set_upgrade_authority(&mut e.svm, &prog, &auth);
+        let amt = 5_000_000u64;
+        tx!(e, &t1.s, create_ix(&e, &t1, 70, &t1.vta, amt, 60)).unwrap();
+        tx!(e, &t2.s, create_ix(&e, &t2, 71, &t2.vta, amt, 60)).unwrap();
+        let mut wrong = create_ix(&e, &t3, 72, &t3.vta, amt, 60);
+        let last = wrong.accounts.len() - 1;
+        wrong.accounts[last] = AccountMeta::new_readonly(Address::new_unique(), false);
+        let res = tx!(e, &t3.s, wrong);
+        check("token_create_with_other_pause_account_rejected", res.is_err() && tbal(&e, &t3.vta) == 0, format!("{:?}", res));
+        let res = tx!(e, &x, set_pause_ix(&e, &x, 1));
+        check("token_pause_by_stranger_rejected", res.is_err() && paused(&e).is_none(), format!("{:?}", res));
+        let res = tx!(e, &auth, set_pause_ix(&e, &auth, 1));
+        check("token_pause_by_upgrade_authority", res.is_ok() && paused(&e) == Some(1), format!("{:?}", res));
+        let res = tx!(e, &t3.s, create_ix(&e, &t3, 72, &t3.vta, amt, 60));
+        check("token_create_while_paused_rejected", res.as_ref().err().map_or(false, |m| m.contains("Custom(2)")) && tbal(&e, &t3.vta) == 0, format!("{:?}", res));
+        let before = tbal(&e, &t1.sta);
+        let res = tx!(e, &t1.s, cancel_ix(&e, &t1, &t1.s, &t1.sta));
+        check("token_cancel_while_paused", res.is_ok() && tbal(&e, &t1.sta) == before + amt && gone(&e, &t1.vta), format!("{:?}", res));
+        warp(&mut e, 60);
+        let res = tx!(e, &x, release_ix(&e, &t2, &t2.mint, &t2.rta));
+        check("token_release_while_paused", res.is_ok() && tbal(&e, &t2.rta) == amt && gone(&e, &t2.vta), format!("{:?}", res));
+        let res = tx!(e, &x, set_pause_ix(&e, &x, 0));
+        check("token_resume_by_stranger_rejected", res.is_err() && paused(&e) == Some(1), format!("{:?}", res));
+        let res = tx!(e, &auth, set_pause_ix(&e, &auth, 0));
+        check("token_resume_by_upgrade_authority", res.is_ok() && paused(&e) == Some(0), format!("{:?}", res));
+        let res = tx!(e, &t3.s, create_ix(&e, &t3, 72, &t3.vta, amt, 60));
+        check("token_create_after_resume", res.is_ok() && tbal(&e, &t3.vta) == amt, format!("{:?}", res));
     }
     println!("\n{pass} passed, {fail} failed"); if fail > 0 { std::process::exit(1) }
 }

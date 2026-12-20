@@ -433,4 +433,46 @@ theorem recorded_sender_is_owner {d ownerKey : Ptr} {s s' : SvmState}
   unfold pubkeyEq rawLoadU64
   simp [Bind.bind, SolanaM.bind, Pure.pure, SolanaM.pure, a0, a1, a2, a3, b0, b1, b2, b3]
 
+/-! ## The pause for new creates, and the SOL ceiling
+
+The pause is read by `create` alone. `payoutStep`, which every cancel, release and reclaim goes through,
+takes the instruction, the sender check, two times and two amounts: no pause flag is among its inputs,
+so the theorems above hold word for word whether creates are paused or not. -/
+
+/-- A pause account that was not made yet lets every create go on. -/
+theorem create_allowed_when_never_made (p : UInt8) : Pause.createAllowed false p = true := by
+  simp [Pause.createAllowed]
+
+/-- With the pause account made, a create goes on exactly when the flag is 0. -/
+theorem create_allowed_iff_flag_zero (p : UInt8) : Pause.createAllowed true p = true ↔ p = 0 := by
+  simp [Pause.createAllowed]
+
+/-- **A resume needs the upgrade authority**: nobody else can clear the flag. -/
+theorem resume_needs_upgrade_authority {a g : Bool} (h : Pause.setPauseAllowed 0 a g = true) : a = true := by
+  simpa [Pause.setPauseAllowed] using h
+
+/-- **The guardian can pause and nothing else**: the only flag it may write is 1. -/
+theorem guardian_only_pauses {f : UInt8} (h : Pause.setPauseAllowed f false true = true) : f = 1 := by
+  unfold Pause.setPauseAllowed at h
+  by_cases h1 : f = 1
+  · exact h1
+  · simp [h1] at h
+
+/-- A signer that is neither the upgrade authority nor the guardian can write no flag at all. -/
+theorem stranger_cannot_set_pause (f : UInt8) : Pause.setPauseAllowed f false false = false := by
+  unfold Pause.setPauseAllowed
+  by_cases h1 : f = 1 <;> by_cases h0 : f = 0 <;> simp [h1, h0]
+
+/-- Only 0 and 1 are ever written as the flag. -/
+theorem set_pause_flag_is_bit {f : UInt8} {a g : Bool} (h : Pause.setPauseAllowed f a g = true) : f = 0 ∨ f = 1 := by
+  unfold Pause.setPauseAllowed at h
+  by_cases h1 : f = 1
+  · exact Or.inr h1
+  · by_cases h0 : f = 0
+    · exact Or.inl h0
+    · simp [h1, h0] at h
+
+/-- The SOL ceiling is 5 SOL and sits above the minimum, so some amount is always accepted. -/
+theorem maxAmount_eq : maxAmount = 5000000000 ∧ minAmount ≤ maxAmount := by decide
+
 end ProtectedTransfer.Verify

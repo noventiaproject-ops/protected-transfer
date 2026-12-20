@@ -100,7 +100,9 @@ async function createViaCpi(svm, operator, nonce, o = {}) {
     { address: delegate, role: AccountRole.WRITABLE }, { address: OWNER, role: AccountRole.READONLY }, { address: state, role: AccountRole.WRITABLE },
     { address: RECIPIENT, role: AccountRole.READONLY }, { address: MINT, role: AccountRole.READONLY }, { address: PAYOUT_TA, role: AccountRole.WRITABLE },
     { address: vaultTa, role: AccountRole.WRITABLE }, { address: SYSTEM, role: AccountRole.READONLY }, { address: TOKEN, role: AccountRole.READONLY },
-    { address: o.vaultProgram ?? VAULT, role: AccountRole.READONLY }] };
+    { address: o.vaultProgram ?? VAULT, role: AccountRole.READONLY },
+    // the token vault program's pause account: PDA(["PAUS", program id]); every create names it
+    { address: '5SPkXXbKuuz7HqAKZv2j64Taboc8U35N96HawNcdzAD1', role: AccountRole.READONLY }] };
   return { delegate, state, vaultTa, rent, res: send(svm, [createVaultTa(state, vaultTa), ix]) };
 }
 const directCancel = (who, v, signs = true) => ({ programAddress: VAULT, data: new Uint8Array([1]), accounts: [{ address: who, role: signs ? AccountRole.WRITABLE_SIGNER : AccountRole.WRITABLE },
