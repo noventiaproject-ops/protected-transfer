@@ -1,0 +1,24 @@
+[package]
+name = "vault-cpi-example"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Example: a program that creates and cancels Protected Transfer vaults through CPI, for SOL and for a token"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+solana-program = "=6.0.0"
+
+[profile.release]
+overflow-checks = true
+lto = "fat"
+codegen-units = 1
+opt-level = "z"
+
+# Named by the entrypoint macro of solana-program.
+[features]
+custom-heap = []
+custom-panic = []
