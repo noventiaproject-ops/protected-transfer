@@ -232,7 +232,7 @@ function capture() {
   const log = new DecisionLog({ json: (l) => { lines.json.push(l); ALL_LOG.push(l); }, text: (l) => { lines.text.push(l); ALL_LOG.push(l); } }, [KEY]);
   return { log, lines, records: () => lines.json.map((l) => JSON.parse(l) as Record<string, any>) };
 }
-async function agentFor(svm: LiteSVM, routes: Record<string, Route>, o: { policy?: PolicyConfig; lookalike?: LookalikeChecker; payer?: Address; dryRun?: boolean; timeoutMs?: number } = {}) {
+async function agentFor(svm: LiteSVM, routes: Record<string, Route>, o: { policy?: PolicyConfig; lookalike?: LookalikeChecker; payer?: Address; dryRun?: boolean; timeoutMs?: number; vaultFromAmount?: string } = {}) {
   const seen: Seen[] = [];
   const cap = capture();
   const noventia = new HttpNoventiaClient({ apiKey: KEY, baseUrl: "https://noventia.invalid/v1/public", timeoutMs: o.timeoutMs ?? 2000, fetchImpl: mockFetch(routes, seen) });
@@ -240,7 +240,7 @@ async function agentFor(svm: LiteSVM, routes: Record<string, Route>, o: { policy
   const agent = new DemoAgent({
     chain: svmChain(svm), payer: o.payer ?? AGENT, programId: PROGRAM, mint: MINT, noventia, log: cap.log,
     lookalike: o.lookalike ?? historyChecker, policy: o.policy, reviewTimerSeconds: 300, vaults: memoryVaultStore(),
-    dryRun: o.dryRun, nextNonce: () => nonce++,
+    dryRun: o.dryRun, nextNonce: () => nonce++, vaultFromAmount: o.vaultFromAmount,
   });
   return { agent, seen, cap, noventia };
 }
@@ -396,6 +396,25 @@ test("onCheckFailure = review: a failed check pays only through the vault", asyn
   assert.equal(r.policy.final, "review");
   assert.equal(tbal(svm, r.vault!.vaultTokenAccount), 1_000_000n);
   assert.equal(tbal(svm, await ata(FAIL_TO)), null);
+});
+
+test("the owner's own rule: an allow of vaultFromAmount or more goes through the vault, a smaller one is paid directly, a block stays a block", async () => {
+  const svm = await env();
+  const { agent, cap } = await agentFor(svm, { [ALLOW_TO]: "allow", [BLOCK_TO]: "block" }, { vaultFromAmount: "5" });
+  const small = await agent.pay(ALLOW_TO, "4.999999");
+  assert.equal(small.policy.action, "direct");
+  assert.equal(small.status, "sent", small.error);
+  const large = await agent.pay(ALLOW_TO, "5");
+  assert.equal(large.policy.base, "allow");
+  assert.equal(large.policy.final, "review");
+  assert.equal(large.policy.action, "vault");
+  assert.equal(large.status, "sent", large.error);
+  assert.equal(tbal(svm, large.vault!.vaultTokenAccount), 5_000_000n);
+  assert.equal(tbal(svm, await ata(ALLOW_TO)), 4_999_999n, "only the small payment reached the recipient");
+  assert.ok(cap.records()[1].policy.why.includes("own rule: 5 or more goes through the vault -> review"), JSON.stringify(cap.records()[1].policy.why));
+  const blocked = await agent.pay(BLOCK_TO, "6");
+  assert.equal(blocked.policy.final, "block");
+  assert.equal(blocked.policy.action, "none");
 });
 
 test("lookalike escalation on the agent's own history: high allow->review, high review->block, medium allow->review, check failure allow->review", async () => {

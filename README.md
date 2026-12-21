@@ -382,13 +382,17 @@ neither, and the examples run on it without a Noventia API key. `solana-test-val
 sh -c "$(curl -sSfL https://release.anza.xyz/stable/install)"
 export PATH="$HOME/.local/share/solana/install/active_release/bin:$PATH"
 
-# terminal 1: a validator with both programs at their devnet ids
-solana-test-validator --reset \
-  --bpf-program 98nkVrG2a1agCdsSVQxGjJDZsn5kVrjU7paHbUrkpR5D program/build/protected_transfer.so \
-  --bpf-program 8F9a5e1k4VsgUtiT43ZbdrvrRL3Rb8ptumqmqE2aomVo program/build/protected_transfer_token.so
-
-# terminal 2: a throwaway wallet of your own for this validator, and test SOL from the validator's faucet
+# a throwaway wallet of your own for this validator
 solana-keygen new --no-bip39-passphrase -o ~/pt-local-wallet.json
+WALLET="$(solana-keygen pubkey ~/pt-local-wallet.json)"
+
+# terminal 1: a validator with both programs at their devnet ids; your wallet is their upgrade authority here,
+# so it can list a test mint in the token vault program (step 2)
+solana-test-validator --reset \
+  --upgradeable-program 98nkVrG2a1agCdsSVQxGjJDZsn5kVrjU7paHbUrkpR5D program/build/protected_transfer.so "$WALLET" \
+  --upgradeable-program 8F9a5e1k4VsgUtiT43ZbdrvrRL3Rb8ptumqmqE2aomVo program/build/protected_transfer_token.so "$WALLET"
+
+# terminal 2: test SOL from the validator's faucet
 solana airdrop 10 "$(solana-keygen pubkey ~/pt-local-wallet.json)" -u http://127.0.0.1:8899
 export KEYPAIR_PATH=~/pt-local-wallet.json RPC_URL=http://127.0.0.1:8899
 RECIPIENT=8515XnFqwJfJ2K3Hid36HCp7coYd8VzAUtnXJkgJZmDD     # any address other than your wallet
@@ -396,7 +400,7 @@ RECIPIENT=8515XnFqwJfJ2K3Hid36HCp7coYd8VzAUtnXJkgJZmDD     # any address other t
 # 1. the vault client in 10 lines: lock 0.01 SOL, read the vault, cancel it
 (cd client && SIGNER_MODULE=../examples/demo-agent/scripts/local-signer.ts RECIPIENT=$RECIPIENT node examples/vault-10-lines.ts)
 
-# 2. a test token of your own; the command prints the mint address
+# 2. a test token of your own, listed in the token vault program of this validator; the command prints the mint address
 (cd examples/demo-agent && node scripts/make-test-mint.ts)
 
 # 3. the scripted payouts run with a mock check: one payout paid directly, one into the vault and cancelled, one refused
@@ -447,8 +451,9 @@ Each example sends only with a signer that you provide, and its dry run sends no
 Noventia API key), [examples/scheduled-payouts](examples/scheduled-payouts/README.md#run-it) (scheduled payouts;
 `scripts/devnet-run.ts` has a dry run without a key) and [examples/cpi-caller](examples/cpi-caller/README.md) (local
 tests only, deployed on no cluster). A wallet on devnet needs devnet SOL; see the block above for the state of the
-faucets. For a test token on devnet, `examples/demo-agent/scripts/make-test-mint.ts` with
-`RPC_URL=https://api.devnet.solana.com` makes a mint of your own.
+faucets. The token vault program on devnet takes listed mints only: the examples pay in devnet USDC
+(`4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU`), and test USDC comes from Circle's faucet,
+https://faucet.circle.com (choose Solana Devnet). A mint of your own works on a test validator on your machine.
 
 To run the tests of the client and of both agent examples, no key of any kind is needed: `npm test`.
 
