@@ -332,6 +332,15 @@ git clone https://github.com/noventiaproject-ops/protected-transfer.git && cd pr
 
 Without elan: `curl -sSf https://elan.lean-lang.org/elan-init.sh | sh -s -- -y --default-toolchain none`, then `export PATH="$HOME/.elan/bin:$PATH"`.
 
+### A quicker check with slean
+
+[slean](https://github.com/vjeux/slean) is a drop-in Lean 4 toolchain written in Rust. `./scripts/check-fast-slean.sh` runs the proofs and the Lean tests with one pinned release of it, `vjeux/slean:v4.36.0-slean.1.8.0`: `lake build`, the axioms report, both programs and both example callers, the LiteSVM tests, the differential test with its 6,240 kernel-checked edge cases, and the security.txt test.
+
+- **Checks alone.** The builds that are deployed and the verified builds use stock Lean 4.36.0 through `./scripts/build-program.sh`. `program/lean-toolchain` stays stock, and the script removes what it built when it ends.
+- **Compared on 21 December 2026** in one container, stock Lean 4.36.0 against slean 1.8.0 at commit `289a3f7`: all six `.so` files had the same sha256 (the two programs with and without security.txt, and the two example callers), the axioms report was the same, and every test count was the same with no failure.
+- **Time here:** a clean `lake build` took 47 to 60 s with slean and 45 to 68 s with stock Lean on 12 threads. A build that repeats is where slean saves time: it keeps a cache of built modules and of checked proofs, and a second build of unchanged sources took under 4 s.
+- **What slean keeps on the machine:** a cache in `~/.cache/slean` and in its own toolchain folder, and a background process for about 30 minutes after `lake env lean`. The script turns off slean's download of prebuilt packs (`SLEAN_CDN=0`).
+
 ### Linux, or any system with Docker
 
 ```sh
