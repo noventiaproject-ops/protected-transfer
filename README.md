@@ -322,6 +322,21 @@ Node.js 26.15) and on Windows 11.
 
 The Solana CLI is not needed to build or to test. The toolchains and the build take about 6 GB of disk.
 
+### The proofs alone, in one command
+
+`lake build` compiles the Lean sources, and the Lean kernel checks every theorem on the way. With [elan](https://github.com/leanprover/elan) on the machine it is one command:
+
+```sh
+git clone https://github.com/noventiaproject-ops/protected-transfer.git && cd protected-transfer/program && lake build
+```
+
+- **Toolchain:** Lean 4.36.0 (`leanprover/lean4:v4.36.0`, named in `program/lean-toolchain`). elan downloads it on the first run, about 3 GB on disk; that took 90 s here. Lake fetches the one dependency, lean-svm, at the commit pinned in `program/lake-manifest.json`.
+- **Expected result:** the last line is `Build completed successfully (49 jobs).`, with no `error` line and no `sorry` warning.
+- **Expected time:** a clean build took 45 to 68 s in 17 runs on 21 December 2026 (Intel Core i5-11400H, 12 threads, in a Linux container with 6 GB of memory). The largest process used 2.2 GB.
+- **The axioms of each theorem:** `lake env lean Axioms.lean`, a few seconds more.
+
+Without elan: `curl -sSf https://elan.lean-lang.org/elan-init.sh | sh -s -- -y --default-toolchain none`, then `export PATH="$HOME/.elan/bin:$PATH"`.
+
 ### Linux, or any system with Docker
 
 ```sh
@@ -479,6 +494,13 @@ Toolchain used for the numbers here:
 (cd client && npm ci && npx tsc --noEmit && npm test)
 sha256sum program/build/*.so
 ```
+
+The same steps run on GitHub for every push (`.github/workflows/build-and-check.yml`): both programs are built with
+stock Lean 4.36.0, the SHA-256 of every built `.so` is printed, the two programs are compared with the hashes in
+REVIEW.md and with the bytes devnet holds (`scripts/check-onchain-bytes.mjs`, two read-only RPC calls per program), the
+proofs are checked and the tests run. The logs and the built files are kept with each run. The workflow holds no secret
+and no key, and it sends no transaction. On a branch other than `main` a difference from the chain is printed and the
+run goes on, because such a branch can hold a build that is not deployed.
 
 Expected `sha256` of the built programs (REVIEW.md §0 is the reference the scripts read):
 
