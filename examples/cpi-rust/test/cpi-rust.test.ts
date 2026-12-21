@@ -14,10 +14,13 @@ import {
   AccountRole, address, createSolanaRpc, generateKeyPairSigner, getAddressEncoder, getProgramDerivedAddress,
   type Address, type Instruction, type TransactionSigner,
 } from "@solana/kit";
-import { SYSTEM_PROGRAM_ADDRESS, fetchVault, findPauseAddress, findVaultAddress, getVaultRent } from "../../../client/src/sol/index.ts";
+import {
+  PAUSE_SIZE, SYSTEM_PROGRAM_ADDRESS, fetchPause, fetchVault, findPauseAddress, findVaultAddress, getReleaseInstruction, getSetPauseInstruction,
+  getVaultRent,
+} from "../../../client/src/sol/index.ts";
 import {
   MINT_LIST_SIZE, MINT_SIZE, TOKEN_PROGRAM_ADDRESS, fetchTokenVault, findAssociatedTokenAddress, findMintListAddress,
-  findTokenStateAddress, getCreateAssociatedTokenAccountIdempotentInstruction, getSetMintCapInstruction, getTokenStateRent,
+  findTokenStateAddress, getCreateAssociatedTokenAccountIdempotentInstruction, getSetMintCapInstruction, getTokenReleaseInstruction, getTokenStateRent,
 } from "../../../client/src/token/index.ts";
 import { DEVNET_PROGRAMS, errorText } from "../../../client/src/vault/index.ts";
 import { KitDevnetChain } from "../../demo-agent/src/chain.ts";
@@ -40,7 +43,7 @@ const enc = getAddressEncoder();
 
 // ---------------------------------------------------------------- the client side of the example program
 
-const OP = { createSol: 0, cancelSol: 1, createToken: 2, cancelToken: 3 } as const;
+const OP = { createSol: 0, cancelSol: 1, createToken: 2, cancelToken: 3, reclaimSol: 4, reclaimToken: 5 } as const;
 const ro = (a: Address) => ({ address: a, role: AccountRole.READONLY });
 const rw = (a: Address) => ({ address: a, role: AccountRole.WRITABLE });
 const signer = (s: TransactionSigner) => ({ address: s.address, role: AccountRole.READONLY_SIGNER, signer: s });
@@ -85,12 +88,14 @@ async function createSol(p: { who: TransactionSigner; escrowOf?: Address; nonce:
   return { instruction, escrow, vault };
 }
 
-async function cancelSol(p: { who: TransactionSigner; vault: Address }): Promise<Instruction> {
+/** Cancel, or with `reclaim: true` the reclaim operation: the same accounts. */
+async function cancelSol(p: { who: TransactionSigner; vault: Address; reclaim?: boolean }): Promise<Instruction> {
   const [escrow, escrowBump] = await findEscrow(p.who.address);
-  return { programAddress: EXAMPLE, accounts: [signer(p.who), rw(escrow), rw(p.vault), ro(SOL_VAULT)], data: new Uint8Array([OP.cancelSol, escrowBump]) } as Instruction;
+  const op = p.reclaim ? OP.reclaimSol : OP.cancelSol;
+  return { programAddress: EXAMPLE, accounts: [signer(p.who), rw(escrow), rw(p.vault), ro(SOL_VAULT)], data: new Uint8Array([op, escrowBump]) } as Instruction;
 }
 
-async function createToken(p: { who: TransactionSigner; mint: Address; nonce: number; amount: bigint }) {
+async function createToken(p: { who: TransactionSigner; mint: Address; nonce: number; amount: bigint; delaySeconds?: bigint }) {
   const [escrow, escrowBump] = await findEscrow(p.who.address);
   const [state, bump] = await findTokenStateAddress({ programId: TOKEN_VAULT, sender: escrow, nonce: p.nonce });
   const [pause] = await findPauseAddress({ programId: TOKEN_VAULT });
@@ -98,7 +103,7 @@ async function createToken(p: { who: TransactionSigner; mint: Address; nonce: nu
   const escrowToken = await findAssociatedTokenAddress({ owner: escrow, mint: p.mint });
   // The vault token account must exist before the create: the associated token account of the state address.
   const vaultToken = await getCreateAssociatedTokenAccountIdempotentInstruction({ payer: p.who, owner: state, mint: p.mint });
-  const inner = vaultCreateData({ nonce: p.nonce, bump, amount: p.amount, delaySeconds: 300n, rent: await getTokenStateRent(chain.rpc) });
+  const inner = vaultCreateData({ nonce: p.nonce, bump, amount: p.amount, delaySeconds: p.delaySeconds ?? 300n, rent: await getTokenStateRent(chain.rpc) });
   const instruction = {
     programAddress: EXAMPLE,
     accounts: [
@@ -110,13 +115,13 @@ async function createToken(p: { who: TransactionSigner; mint: Address; nonce: nu
   return { instructions: [vaultToken as Instruction, instruction], escrow, escrowToken, state, vaultToken: vaultToken.tokenAccount };
 }
 
-async function cancelToken(p: { who: TransactionSigner; mint: Address; state: Address; vaultToken: Address }): Promise<Instruction> {
+async function cancelToken(p: { who: TransactionSigner; mint: Address; state: Address; vaultToken: Address; reclaim?: boolean }): Promise<Instruction> {
   const [escrow, escrowBump] = await findEscrow(p.who.address);
   const escrowToken = await findAssociatedTokenAddress({ owner: escrow, mint: p.mint });
   return {
     programAddress: EXAMPLE,
     accounts: [signer(p.who), rw(escrow), rw(p.state), ro(p.mint), rw(p.vaultToken), rw(escrowToken), ro(TOKEN_PROGRAM_ADDRESS), ro(TOKEN_VAULT)],
-    data: new Uint8Array([OP.cancelToken, escrowBump]),
+    data: new Uint8Array([p.reclaim ? OP.reclaimToken : OP.cancelToken, escrowBump]),
   } as Instruction;
 }
 
@@ -139,6 +144,17 @@ async function refused(instructions: Instruction[], want: RegExp): Promise<void>
   assert.notEqual(text, null, "the transaction was accepted");
   assert.match(text ?? "", want);
 }
+/** Sends as `who` once the cluster clock passed the release time: retries while the vault answers "too early". */
+async function sendAfterTimer(who: TransactionSigner, instructions: Instruction[], delaySeconds: bigint): Promise<void> {
+  await new Promise((r) => setTimeout(r, Number(delaySeconds) * 1000));
+  for (let i = 0; ; i++) {
+    try { await chain.send(who, instructions); return; } catch (e) {
+      if (i >= 20 || !/InvalidArgument|invalid program argument/i.test(errorText(e) + String(e))) throw e;
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+  }
+}
+const TOO_EARLY = /InvalidArgument|invalid program argument/i;
 /** A test mint of the wallet, some of it in the escrow's token account. `listed`: with a ceiling of 500 tokens for one vault. */
 async function mintFor(seed: string, listed: boolean): Promise<{ mint: Address; escrowToken: Address }> {
   const [escrow] = await findEscrow(authority.address);
@@ -206,6 +222,28 @@ test("refused: another signer cannot use this authority's escrow, and another ca
   assert.equal(await lamports(escrow), 1n * SOL);
 });
 
+test("SOL: after the timer a wallet that is not the sender sends release; the recipient has the amount, the escrow the rent", async () => {
+  const amount = 50_000_000n;
+  const before = await lamports(escrow);
+  const c = await createSol({ who: authority, nonce: ++nonce, amount, delaySeconds: 2n });
+  await chain.send(authority, [c.instruction]);
+  // Release takes no signature of the sender: no CPI, the fee payer here is the second test wallet.
+  await sendAfterTimer(listHolder, [getReleaseInstruction({ programId: SOL_VAULT, vault: c.vault, recipient, sender: escrow })], 2n);
+  assert.equal(await fetchVault(chain.rpc, SOL_VAULT, c.vault), null);
+  assert.equal(await lamports(recipient), amount);
+  assert.equal(await lamports(escrow), before - amount);
+});
+
+test("SOL: reclaim through CPI before its time is refused by the vault, and the vault stays", async () => {
+  const before = await lamports(escrow);
+  const c = await createSol({ who: authority, nonce: ++nonce, amount: 50_000_000n });
+  await chain.send(authority, [c.instruction]);
+  await refused([await cancelSol({ who: authority, vault: c.vault, reclaim: true })], TOO_EARLY);
+  assert.ok(await fetchVault(chain.rpc, SOL_VAULT, c.vault), "the vault is gone");
+  await chain.send(authority, [await cancelSol({ who: authority, vault: c.vault })]);
+  assert.equal(await lamports(escrow), before);
+});
+
 // ---------------------------------------------------------------- token
 
 let listed: { mint: Address; escrowToken: Address };
@@ -247,4 +285,64 @@ test("token: above the mint's ceiling is Custom(3), and a mint that is not on th
   await refused(c.instructions, /Custom\D{0,12}100\b/);
   assert.equal(await tokens(unlisted.escrowToken), 1_000n * UNIT);
   assert.equal(await tokens(listed.escrowToken), 1_000n * UNIT);
+});
+
+test("token: after the timer a wallet that is not the sender sends release; the recipient has the tokens, the escrow both rents", async () => {
+  const amount = 25n * UNIT;
+  const recipientAta = await getCreateAssociatedTokenAccountIdempotentInstruction({ payer: authority, owner: recipient, mint: listed.mint });
+  const c = await createToken({ who: authority, mint: listed.mint, nonce: ++nonce, amount, delaySeconds: 2n });
+  const before = await lamports(escrow);
+  // The recipient token account must exist at release time: the wallet makes it with the create.
+  await chain.send(authority, [...c.instructions, recipientAta as Instruction]);
+  const vaultTokenRent = await lamports(c.vaultToken);
+  await sendAfterTimer(listHolder, [getTokenReleaseInstruction({
+    programId: TOKEN_VAULT, state: c.state, mint: listed.mint, vaultTokenAccount: c.vaultToken, recipientTokenAccount: recipientAta.tokenAccount, sender: escrow,
+  })], 2n);
+  assert.equal(await fetchTokenVault(chain.rpc, TOKEN_VAULT, c.state), null);
+  assert.equal(await tokens(recipientAta.tokenAccount), amount);
+  assert.equal(await tokens(listed.escrowToken), 1_000n * UNIT - amount);
+  assert.equal(await lamports(escrow), before + vaultTokenRent);
+});
+
+test("token: reclaim through CPI before its time is refused by the vault, and the vault stays", async () => {
+  const c = await createToken({ who: authority, mint: listed.mint, nonce: ++nonce, amount: 25n * UNIT });
+  await chain.send(authority, c.instructions);
+  await refused([await cancelToken({ who: authority, mint: listed.mint, state: c.state, vaultToken: c.vaultToken, reclaim: true })], TOO_EARLY);
+  assert.ok(await fetchTokenVault(chain.rpc, TOKEN_VAULT, c.state), "the vault is gone");
+  await chain.send(authority, [await cancelToken({ who: authority, mint: listed.mint, state: c.state, vaultToken: c.vaultToken })]);
+  assert.equal(await tokens(listed.escrowToken), 975n * UNIT);
+});
+
+// ---------------------------------------------------------------- pause
+
+test("pause: a create through CPI is refused with Custom(2) for SOL and for a token, a cancel still works, creates work again after the resume", async () => {
+  const pauseRent = BigInt(await rpc.getMinimumBalanceForRentExemption(BigInt(PAUSE_SIZE)).send());
+  const setPause = async (paused: boolean) => {
+    for (const programId of [SOL_VAULT, TOKEN_VAULT]) {
+      await chain.send(listHolder, [await getSetPauseInstruction({ programId, signer: listHolder, paused, rentLamports: pauseRent })]);
+    }
+  };
+  const before = await lamports(escrow);
+  const held = await createSol({ who: authority, nonce: ++nonce, amount: 50_000_000n });
+  await chain.send(authority, [held.instruction]);
+  await setPause(true);
+  try {
+    assert.equal((await fetchPause(chain.rpc, SOL_VAULT)).paused, true);
+    const sol = await createSol({ who: authority, nonce: ++nonce, amount: 50_000_000n });
+    await refused([sol.instruction], /Custom\D{0,12}2\b/);
+    assert.equal(await exists(sol.vault), false);
+    const token = await createToken({ who: authority, mint: listed.mint, nonce: ++nonce, amount: 25n * UNIT });
+    await refused(token.instructions, /Custom\D{0,12}2\b/);
+    assert.equal(await tokens(listed.escrowToken), 975n * UNIT);
+    // The pause stops new creates only: the vault made before it is cancelled through CPI as usual.
+    await chain.send(authority, [await cancelSol({ who: authority, vault: held.vault })]);
+    assert.equal(await lamports(escrow), before);
+  } finally {
+    await setPause(false);
+  }
+  assert.equal((await fetchPause(chain.rpc, SOL_VAULT)).paused, false);
+  const again = await createSol({ who: authority, nonce: ++nonce, amount: 50_000_000n });
+  await chain.send(authority, [again.instruction]);
+  await chain.send(authority, [await cancelSol({ who: authority, vault: again.vault })]);
+  assert.equal(await lamports(escrow), before);
 });

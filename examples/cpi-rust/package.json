@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
-  "scripts": { "test": "node --test test/cpi-rust.test.ts" },
-  "dependencies": { "@solana/kit": "8.6.0" },
+  "scripts": { "test": "node --test test/cpi-rust.test.ts", "test:reclaim": "node --test test/reclaim.test.ts" },
+  "dependencies": { "@solana/kit": "8.6.0", "litesvm": "1.6.2" },
   "engines": { "node": ">=22.18" }
 }

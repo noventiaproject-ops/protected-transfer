@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Noventia
-//! A minimal program that creates and cancels Protected Transfer vaults through a cross-program
-//! invocation (CPI), for SOL and for a classic SPL token.
+//! A minimal program that creates, cancels and reclaims Protected Transfer vaults through a
+//! cross-program invocation (CPI), for SOL and for a classic SPL token.
 //!
 //! Example code for local tests. It had no outside review and it is not deployed on any cluster.
 //!
@@ -33,7 +33,12 @@
 //! 3 CancelToken  data: [3, escrow bump]
 //!                accounts: authority (S), escrow (W), state (W), mint, vault token account (W),
 //!                          escrow token account (W), SPL Token program, token vault program
+//! 4 ReclaimSol   data: [4, escrow bump]            accounts: as CancelSol
+//! 5 ReclaimToken data: [5, escrow bump]            accounts: as CancelToken
 //! ```
+//!
+//! Cancel works before the release time. Reclaim works from 7 days after the release time, when
+//! nobody sent the release. Both return everything to the escrow.
 //!
 //! The accounts between the authority and the vault program are the vault's own account list, in
 //! the vault's own order, with the escrow in the sender's place. Release takes no signature of
@@ -61,6 +66,7 @@ pub const ESCROW_SEED: &[u8] = b"ESCR";
 /// Tags of the vault programs (the same in both).
 const VAULT_CREATE: u8 = 0;
 const VAULT_CANCEL: u8 = 1;
+const VAULT_RECLAIM: u8 = 3;
 /// Length of the vault's create data.
 const VAULT_CREATE_LEN: usize = 32;
 
@@ -69,34 +75,39 @@ const VAULT_CREATE_LEN: usize = 32;
 struct Call {
     vault_program: Pubkey,
     writable: &'static [bool],
-    create: bool,
+    /// The tag of the vault program this operation sends.
+    tag: u8,
 }
 
 const CREATE_SOL: Call = Call {
     vault_program: SOL_VAULT,
     // sender, vault, recipient, System Program, pause
     writable: &[true, true, false, false, false],
-    create: true,
+    tag: VAULT_CREATE,
 };
 const CANCEL_SOL: Call = Call {
     vault_program: SOL_VAULT,
     // sender, vault
     writable: &[true, true],
-    create: false,
+    tag: VAULT_CANCEL,
 };
 const CREATE_TOKEN: Call = Call {
     vault_program: TOKEN_VAULT,
     // sender, state, recipient, mint, sender token account, vault token account, System Program,
     // SPL Token program, pause, mint list
     writable: &[true, true, false, false, true, true, false, false, false, false],
-    create: true,
+    tag: VAULT_CREATE,
 };
 const CANCEL_TOKEN: Call = Call {
     vault_program: TOKEN_VAULT,
     // sender, state, mint, vault token account, sender token account, SPL Token program
     writable: &[true, true, false, true, true, false],
-    create: false,
+    tag: VAULT_CANCEL,
 };
+
+/// Reclaim has the account list of cancel.
+const RECLAIM_SOL: Call = Call { vault_program: SOL_VAULT, writable: CANCEL_SOL.writable, tag: VAULT_RECLAIM };
+const RECLAIM_TOKEN: Call = Call { vault_program: TOKEN_VAULT, writable: CANCEL_TOKEN.writable, tag: VAULT_RECLAIM };
 
 entrypoint!(process_instruction);
 
@@ -108,11 +119,14 @@ pub fn process_instruction(program_id: &Pubkey, accounts: &[AccountInfo], data: 
         1 => CANCEL_SOL,
         2 => CREATE_TOKEN,
         3 => CANCEL_TOKEN,
+        4 => RECLAIM_SOL,
+        5 => RECLAIM_TOKEN,
         _ => return Err(ProgramError::InvalidInstructionData),
     };
 
-    // The data for the vault: the caller's 32 bytes for a create, the one tag byte for a cancel.
-    let inner_data: Vec<u8> = if call.create {
+    // The data for the vault: the caller's 32 bytes for a create, the one tag byte for a cancel or
+    // a reclaim.
+    let inner_data: Vec<u8> = if call.tag == VAULT_CREATE {
         let inner = rest.get(6..6 + VAULT_CREATE_LEN).ok_or(ProgramError::InvalidInstructionData)?;
         // This program lends the escrow's signature to a create and to nothing else.
         if inner[0] != VAULT_CREATE {
@@ -120,7 +134,7 @@ pub fn process_instruction(program_id: &Pubkey, accounts: &[AccountInfo], data: 
         }
         inner.to_vec()
     } else {
-        vec![VAULT_CANCEL]
+        vec![call.tag]
     };
 
     // accounts: authority, then the vault's own list (escrow first), then the vault program.
