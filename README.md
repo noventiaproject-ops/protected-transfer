@@ -60,7 +60,9 @@ delegate (op 4) since Monday 14 December 2026 (in-place upgrades of the same pro
 533103381; no final deployment). On 14 December the bytes on chain were read back and equal the built token file, and
 the devnet verifier of OtterSec reported the token program as verified at the commit of that build. Since Wednesday
 16 December 2026 (slot 533687094) devnet runs the token build that also refuses a create with no rent at the state
-address; its bytes were read back the same way and the verifier reports it as verified at commit `d900801`. Create by a
+address; its bytes were read back the same way and the verifier reported it as verified at commit `d900801`. The
+on-chain verify record of the token program names commit `d5ec0c3` (read on 21 December 2026), with the same program
+sources as `d900801`. Create by a
 delegate was simulated on devnet with real accounts after the upgrade, and on 15 December 2026 a signed create by a
 delegate was sent there and cancelled by the owner (create
 `5FXbcb1WVVuDFUfAwwV93RiXGfbLCd8v6sHcq2BUbYuotcp6aB92MQPcMkfAsjVQRqFjtMGYtkQPRbEKfi3yrcQy`, cancel
@@ -93,8 +95,10 @@ Release flow (create, then release):
 
 The verified build record (solana-verify / Lean Verify) is published: on 5 December 2026 OtterSec's devnet
 verifier rebuilt both programs from commit `9df105a5a41e42f4a03bd09aeb908f6f08cd17ae` of this repository and its
-hashes equal the on-chain ones, so Solana Explorer shows "Program Source Verified" for both on devnet. The two
-transactions above ran on the build before the 5 December upgrade, which added the security.txt section.
+hashes equalled the on-chain ones, so Solana Explorer showed "Program Source Verified" for both on devnet. The SOL
+program is unchanged since then and its record still names that commit. The token program was upgraded later and
+its record names a later commit: see "Check the bytes on chain" below. The two transactions above ran on the build
+before the 5 December upgrade, which added the security.txt section.
 
 ## Devnet run of 7 December 2026
 
@@ -536,6 +540,13 @@ Toolchain used for the numbers here:
 sha256sum program/build/*.so
 ```
 
+The same steps run on GitHub for every push (`.github/workflows/build-and-check.yml`): both programs are built with
+stock Lean 4.36.0, the SHA-256 of every built `.so` is printed, the two programs are compared with the hashes in
+REVIEW.md and with the bytes devnet holds (`scripts/check-onchain-bytes.mjs`, two read-only RPC calls per program), the
+proofs are checked and the tests run. The logs and the built files are kept with each run. The workflow holds no secret
+and no key, and it sends no transaction. On a branch other than `main` a difference from the chain is printed and the
+run goes on, because such a branch can hold a build that is not deployed.
+
 Expected `sha256` of the built programs (REVIEW.md §0 is the reference the scripts read):
 
 <!-- readme-build-hashes:begin -->
@@ -545,7 +556,7 @@ b7a9b8e9bae50b3fbe27bc9205c8a0d19e8cb1b3e925dcb9d735bdd78ab62ec9  protected_tran
 ```
 <!-- readme-build-hashes:end -->
 
-The token line is the build of 15 December 2026: the build of 12 December 2026 (create by a delegate, op 4) with one more check at create, which refuses a create that would leave the state address with 0 lamports (REVIEW.md §2.7). Devnet runs it since the in-place upgrade of 16 December 2026 (slot 533687094). That day the bytes on chain were read back and equal the built file, a create with a rent argument of 0 was simulated there and refused with `AccountNotRentExempt`, and the devnet verifier of OtterSec reports the token program as verified at commit `d900801`. The same file was deployed once more that day, so the last deploy slot of the program reads 533833274; the bytes on chain were read back again and are the same. From 14 to 16 December 2026 devnet ran the build of 12 December 2026 (`c30d809b…f57f`, 11,992 bytes, slot 533103381).
+The token line is the build of 15 December 2026: the build of 12 December 2026 (create by a delegate, op 4) with one more check at create, which refuses a create that would leave the state address with 0 lamports (REVIEW.md §2.7). Devnet runs it since the in-place upgrade of 16 December 2026 (slot 533687094). That day the bytes on chain were read back and equal the built file, a create with a rent argument of 0 was simulated there and refused with `AccountNotRentExempt`, and the devnet verifier of OtterSec reported the token program as verified at commit `d900801`. The same file was deployed once more that day, so the last deploy slot of the program reads 533833274; the bytes on chain were read back again and are the same. The on-chain verify record of the token program names commit `d5ec0c3` (read on 21 December 2026); `d900801` and `d5ec0c3` hold the same program sources. From 14 to 16 December 2026 devnet ran the build of 12 December 2026 (`c30d809b…f57f`, 11,992 bytes, slot 533103381).
 Before that devnet ran the token build of 5 December 2026 (`eb5ad11f…5913`, 11,512 bytes).
 
 `program/build/base/` holds the lean-svm output alone (the code that runs); `program/build/` holds the files with the
@@ -560,9 +571,21 @@ programs (each loaded at its declared id).
 with the bytes on chain: `scripts/lean-verify-devnet.sh status | build | check | fallback`. A match means the bytes
 on chain are the bytes this commit builds. It does not say the code is correct.
 
-The verified build (solana-verify / Lean Verify) is published. Both programs were verified on devnet on
-5 December 2026 from commit `9df105a5a41e42f4a03bd09aeb908f6f08cd17ae`: read it at
-`https://verify-devnet.osec.io/status/<program id>` or on the program's page in Solana Explorer (devnet).
+The verified build (solana-verify / Lean Verify) is published. Each program has its own verify record on devnet, and
+each record names the commit it was built from. Read from devnet on 21 December 2026:
+
+| Program | Deployed file | Commit in the verify record | Workspace |
+| --- | --- | --- | --- |
+| SOL vault `98nkVrG2a1agCdsSVQxGjJDZsn5kVrjU7paHbUrkpR5D` | `b7a9b8e9bae50b3fbe27bc9205c8a0d19e8cb1b3e925dcb9d735bdd78ab62ec9` (7,016 bytes), on devnet since slot 529815178 | `9df105a5a41e42f4a03bd09aeb908f6f08cd17ae` | `verify-sol` |
+| Token vault `8F9a5e1k4VsgUtiT43ZbdrvrRL3Rb8ptumqmqE2aomVo` | `335c22951ca6fa1aaf32b976fda75c79321787e57b88bc0c14dd0dfa55c21f58` (12,032 bytes), on devnet since slot 533687094 | `d5ec0c302392af5cab78e987c78b6cdc992ac852` | `verify-token` |
+
+The SOL program is unchanged since 5 December 2026, so its record names the commit of that day. The token program was
+upgraded on 14 and 16 December 2026, and its record names the commit of 16 December. The records are the accounts
+`RShSL4V3NorESjadAsEYvvBjB91ivUqReX7kuYHe6HX` (SOL) and `6tG6pgqZRYrMkPHYxeWoaPZYtQG7f7x1dDAVSox8fhrs` (token) of the
+verify program `verifycLy8mB96wd9wqq3WDXQwM4oU6r42Th37Db9fC`. The verifier's own status is at
+`https://verify-devnet.osec.io/status/<program id>` and on the program's page in Solana Explorer (devnet). The
+workflow in `.github/workflows/build-and-check.yml` rebuilds both programs on every push and compares them with these
+hashes and with the bytes on devnet.
 
 `scripts/deploy-devnet.sh` is the devnet deploy script with a check of the deployed bytes. It is locked to the declared devnet ids,
 needs the Agave CLI 4.3.2 or newer, refuses `--final`, and prints public addresses. It does not create or read

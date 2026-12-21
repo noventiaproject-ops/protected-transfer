@@ -1,0 +1,139 @@
+# Builds both programs with stock Lean, compares them with the recorded hashes and with the bytes on devnet,
+# checks the proofs and runs the tests. Reads only: no secret, no key, no deploy, no transaction.
+name: build and check
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-and-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      RUST_VERSION: 1.100.1
+      ELAN_VERSION: v4.5.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Toolchains (stock Lean from program/lean-toolchain, Rust)
+        run: |
+          set -euo pipefail
+          mkdir -p logs
+          test "$(cat program/lean-toolchain)" = "leanprover/lean4:v4.36.0"
+          curl -sSfL "https://raw.githubusercontent.com/leanprover/elan/${ELAN_VERSION}/elan-init.sh" -o elan-init.sh
+          sh elan-init.sh -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+          { node --version; rustc --version; cargo --version; "$HOME/.elan/bin/elan" --version; (cd program && "$HOME/.elan/bin/lean" --version); } | tee logs/toolchains.log
+
+      - name: Build both programs and check the proofs
+        run: |
+          set -euo pipefail
+          ./scripts/build-program.sh 2>&1 | tee logs/build.log
+          if grep -q "sorryAx" program/build/axioms.log; then echo "a theorem depends on sorryAx"; exit 1; fi
+          cp program/build/axioms.log logs/axioms.log
+
+      - name: Build the two example callers
+        run: |
+          set -euo pipefail
+          cd examples/cpi-caller
+          {
+            lake build && mkdir -p build
+            lake exe lean-svm build VaultCaller VaultCaller.entrypoint -o build/vault_caller.so
+            lake exe lean-svm build TokenVaultCaller TokenVaultCaller.entrypoint -o build/token_vault_caller.so
+          } 2>&1 | tee ../../logs/build-callers.log
+
+      - name: SHA-256 of every built .so
+        run: |
+          set -euo pipefail
+          sha256sum program/build/*.so program/build/base/*.so examples/cpi-caller/build/*.so | tee logs/sha256.txt
+          {
+            echo '### SHA-256 of the built files'
+            echo '```'
+            cat logs/sha256.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Compare with REVIEW.md and with the bytes on devnet (read only)
+        run: |
+          set -uo pipefail
+          # The default branch must equal what devnet runs. Another branch may hold a build that is not deployed
+          # yet: there a difference from the chain is printed and the recorded hashes still decide.
+          if [ "$GITHUB_REF" = "refs/heads/main" ]; then chain=must; else chain=report; fi
+          node scripts/check-onchain-bytes.mjs --chain="$chain" 2>&1 | tee logs/compare.log
+          code=${PIPESTATUS[0]}
+          {
+            echo '### Recorded hashes and devnet'
+            echo '```'
+            cat logs/compare.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$code" = 3 ]; then echo "::warning::The devnet RPC did not answer: the bytes on chain were not compared in this run."; exit 0; fi
+          exit "$code"
+
+      - name: LiteSVM tests of both programs
+        run: |
+          set -euo pipefail
+          ./scripts/test-program.sh 2>&1 | tee logs/test-program.log
+
+      - name: Differential test and kernel-checked edge cases
+        run: |
+          set -euo pipefail
+          ./scripts/test-payout-diff.sh 2>&1 | tee logs/test-payout-diff.log
+
+      - name: security.txt checks and recorded hashes
+        run: |
+          set -euo pipefail
+          ./scripts/test-security-txt.sh 2>&1 | tee logs/test-security-txt.log
+
+      - name: Example callers against the built programs
+        run: |
+          set -euo pipefail
+          cd examples/cpi-caller
+          {
+            npm install --no-audit --no-fund
+            VAULT_SO=../../program/build/protected_transfer.so CALLER_SO=build/vault_caller.so npm test
+            TOKEN_VAULT_SO=../../program/build/protected_transfer_token.so TOKEN_CALLER_SO=build/token_vault_caller.so npm run test:token
+          } 2>&1 | tee ../../logs/test-callers.log
+
+      - name: Client
+        run: |
+          set -euo pipefail
+          cd client
+          { npm ci && npx tsc --noEmit && npm test; } 2>&1 | tee ../logs/test-client.log
+
+      - name: Examples
+        run: |
+          set -euo pipefail
+          for example in demo-agent scheduled-payouts agent-mcp-payment; do
+            (cd "examples/$example" && npm ci && npm test && npm run typecheck) 2>&1 | tee "logs/test-$example.log"
+          done
+
+      - name: Keep the logs and the built files
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-and-check-${{ github.sha }}
+          retention-days: 90
+          if-no-files-found: warn
+          path: |
+            logs/
+            program/build/*.so
+            program/build/base/*.so
+            examples/cpi-caller/build/*.so
