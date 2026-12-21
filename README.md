@@ -245,7 +245,7 @@ inputs are produced or about what happens to the outputs.
 
 Taken as given, with no proof here:
 
-- **The compiler.** lean-svm (pinned commit in `program/lakefile.toml`) translates the Lean definitions to sBPF.
+- **The compiler, lean-svm.** [lean-svm](https://github.com/aeyakovenko/lean-svm) (commit `bc9c7a14de2da65a05b34ea42e732fc3f94157cb`, pinned in `program/lakefile.toml`) translates the Lean definitions to sBPF.
   That translation is not proven end to end. lean-svm contains lemmas about individual compiler steps; we found no
   theorem there stating that a compiled program behaves as its Lean definition, and we did not re-check its lemmas.
   The LEMMA project reported two miscompilations in upstream lean-svm (REVIEW.md §5 item 4). The differential test
@@ -258,6 +258,15 @@ Taken as given, with no proof here:
 - **Other programs.** The System program and the classic SPL Token program (`TransferChecked`, `CloseAccount`).
 - **The upgrade authority.** Both programs are upgradeable; the holder of that key can replace the code.
 - **LiteSVM** as a stand-in for a validator in the local tests.
+- **The verified build tool, Lean Verify.** The verified build record comes from the Lean Verify image
+  (`ghcr.io/midtermdev/lean-verify`, tag `4.36.0`, digest pinned in `scripts/lean-verify-devnet.sh`) and from
+  OtterSec's devnet verifier, which rebuilds in that image. We did not review the image or the verifier. Their answer
+  is a rebuild by a third party. The direct check is to build here and compare the bytes on chain yourself
+  ("Check the bytes on chain" below).
+- **slean, for optional local checks alone.** `scripts/check-fast-slean.sh` runs the proofs and the Lean tests with a
+  pinned slean release as a quicker check on a developer's machine. slean is outside the deploy path: the deployed
+  programs, the recorded hashes and the verified builds come from stock Lean 4.36.0, and `program/lean-toolchain`
+  names stock Lean. A result from slean is a hint to rerun with stock Lean, and stock Lean has the last word.
 
 ### Not covered
 
