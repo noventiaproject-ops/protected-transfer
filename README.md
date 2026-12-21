@@ -348,10 +348,11 @@ The programs were rebuilt from this repository and their tests were run with two
 **The published run:** [post on X by the author of slean](https://x.com/vjeux/status/2134958397585780904)
 
 - Toolchain: slean 1.8.0 against stock Lean 4.36.0
-- Environment: 4 vCPU, cold
+- Environment: 4 vCPU, cold, zero cache
 - Built files: all six `.so` files have the same SHA-256 with both toolchains
 - Tests: the 6,240 edge cases of the differential test, each checked by the Lean kernel, pass
 - `lake build`: 39.0 s with stock Lean, 19.5 s with slean
+- Build plus tests: 80.0 s with stock Lean, 48.3 s with slean, 27.0 s warm
 
 **Our own check,** at commit `289a3f7`:
 
