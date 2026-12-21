@@ -345,7 +345,7 @@ Without elan: `curl -sSf https://elan.lean-lang.org/elan-init.sh | sh -s -- -y -
 
 The programs were rebuilt from this repository and their tests were run with two Lean toolchains, from a cold start.
 
-**The published run:** [post on X by the author of slean](https://x.com/vjeux/status/2134958397585780904)
+**The published run:** [post on X by @Vjeux](https://x.com/vjeux/status/2134958397585780904)
 
 - Toolchain: slean 1.8.0 against stock Lean 4.36.0
 - Environment: 4 vCPU, cold, zero cache
@@ -370,7 +370,7 @@ Side by side: from cold, slean's `lake build` took half the time on 4 vCPU in th
 
 The deployed programs and the verified builds are built with stock Lean 4.36.0.
 
-This checks that the build and the tests give the same result with both toolchains. A security audit is separate work.
+This checks reproducibility of the build and the tests. It is not a security audit.
 
 ### Linux, or any system with Docker
 
