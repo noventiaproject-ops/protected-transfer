@@ -352,32 +352,34 @@ Without elan: `curl -sSf https://elan.lean-lang.org/elan-init.sh | sh -s -- -y -
 
 ### Independent rebuild (21 Dec 2026)
 
-The programs were rebuilt from this repository and their tests were run with two Lean toolchains, from a cold start.
+The Protected Transfer programs were rebuilt from the [public repository](https://github.com/noventiaproject-ops/protected-transfer) and their tests were run with two Lean toolchains, from a cold start.
 
-**The published run:** [post on X by @Vjeux](https://x.com/vjeux/status/2134958397585780904)
+#### The published run: [post on X by @Vjeux](https://x.com/vjeux/status/2134958397585780904)
 
 - Toolchain: slean 1.8.0 against stock Lean 4.36.0
 - Environment: 4 vCPU, cold, zero cache
-- Built files: all six `.so` files have the same SHA-256 with both toolchains
-- Tests: the 6,240 edge cases of the differential test, each checked by the Lean kernel, pass
-- `lake build`: 39.0 s with stock Lean, 19.5 s with slean
+- Built files: All six `.so` files have the same SHA-256 with both toolchains
+- Tests: The 6,240 edge cases of the differential test, each checked by the Lean kernel, pass
+- lake build: 39.0 s with stock Lean, 19.5 s with slean
 - Build plus tests: 80.0 s with stock Lean, 48.3 s with slean, 27.0 s warm
 
-**Our own check,** at commit `289a3f7`:
+#### Our own check, at commit 289a3f7
 
-- Toolchain: `vjeux/slean:v4.36.0-slean.1.8.0` against `leanprover/lean4:v4.36.0`, both in one disposable Linux container with nothing mounted from the host
+- Toolchain: slean 1.8.0 against stock Lean 4.36.0, both in one disposable Linux container with nothing mounted from the host
 - Environment: 12 threads, 6 GB of memory. Cold: build outputs and every slean cache removed, network cut during the timed builds
-- Built files: all six `.so` files have the same SHA-256 with both toolchains (the two programs with and without security.txt, the two example callers). The two deployable programs match the build recorded in [REVIEW.md](REVIEW.md)
-- Proofs: 0 errors, 0 `sorry`, the same axioms report with both
-- Tests: the same counts with both toolchains and no failure: 99 LiteSVM checks; the differential test with 306,240 runs, 271,135 compared, and 6,240 edge cases checked by the Lean kernel; the security.txt test; the CPI example, client, demo-agent, scheduled-payouts and agent-mcp-payment tests
-- `lake build`, cold: 45 to 68 s with stock Lean (17 runs), 47 to 60 s with slean (4 runs)
-- `lake build`, warm (sources unchanged, build outputs deleted, slean caches kept): 0.2 to 3.8 s with slean. Stock Lean rebuilds in full
+- Built files: All six `.so` files have the same SHA-256 with both toolchains. The two deployable programs match the build recorded in the repository
+- Proofs: 0 errors, 0 sorry, the same axioms report with both
+- Tests: The same counts with both and no failure, among them 99 LiteSVM checks and the differential test: 306,240 runs and 6,240 edge cases checked by the Lean kernel
+- lake build, cold: 45 to 68 s with stock Lean (17 runs), 47 to 60 s with slean (4 runs)
+- lake build, warm: 0.2 to 3.8 s with slean, its caches kept. Stock Lean rebuilds in full
 - Build plus tests, cold: 146.6 to 201.9 s with stock Lean, 105.3 to 190.4 s with slean (3 runs each, alternated, the machine busy during the first runs)
 - Build plus tests, warm: 56.9 s with slean, its caches kept
 
 Side by side: from cold, slean's `lake build` took half the time on 4 vCPU in the published run (19.5 s against 39.0 s). On 12 threads, the cold times of the two toolchains fall in the same range. Warm, with its caches kept, slean's `lake build` took under 4 s and build plus tests under a minute.
 
 The deployed programs and the verified builds are built with stock Lean 4.36.0.
+
+[Public CI](https://github.com/noventiaproject-ops/protected-transfer/actions/runs/50869309564): every push rebuilds both programs and compares the hashes with the bytes on devnet.
 
 This checks reproducibility of the build and the tests. It is not a security audit.
 
