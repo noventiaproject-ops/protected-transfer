@@ -54,7 +54,8 @@ export type VaultErrorCode =
   | "InvalidArgument"
   | "AmountBelowMinimum" // Custom(1), SOL vault create
   | "CreatesPaused" // Custom(2), any create while new creates are paused
-  | "AmountAboveMaximum" // Custom(3), SOL vault create
+  | "AmountAboveMaximum" // Custom(3), any create: above 5 SOL, or above the mint's ceiling on the program's list
+  | "MintNotListed" // Custom(100), token vault create: the mint is not on the program's list
   | "InvalidAccountData"
   | "IllegalOwner"
   | "UninitializedAccount"
@@ -62,7 +63,7 @@ export type VaultErrorCode =
   | "ArithmeticOverflow"
   | "UnsupportedSysvar";
 
-const NAMES: readonly Exclude<VaultErrorCode, "AmountBelowMinimum" | "CreatesPaused" | "AmountAboveMaximum">[] = [
+const NAMES: readonly Exclude<VaultErrorCode, "AmountBelowMinimum" | "CreatesPaused" | "AmountAboveMaximum" | "MintNotListed">[] = [
   "IncorrectProgramId", "InvalidInstructionData", "NotEnoughAccountKeys", "MissingRequiredSignature", "InvalidArgument",
   "InvalidAccountData", "IllegalOwner", "UninitializedAccount", "InsufficientFunds", "ArithmeticOverflow", "UnsupportedSysvar",
 ];
@@ -75,7 +76,8 @@ const GENERAL: Readonly<Record<VaultErrorCode, string>> = {
   InvalidArgument: "A rule on the arguments or on the time was not met.",
   AmountBelowMinimum: "The SOL amount is below the minimum of 1,000,000 lamports.",
   CreatesPaused: "New vaults are paused. Vaults that exist can be cancelled, released and reclaimed as before.",
-  AmountAboveMaximum: "The SOL amount is above the maximum of 5,000,000,000 lamports for one vault.",
+  AmountAboveMaximum: "The amount is above the maximum for one vault: 5,000,000,000 lamports for SOL, the mint's ceiling on the program's list for a token.",
+  MintNotListed: "The token program does not take this mint: it is not on the program's list.",
   InvalidAccountData: "An account has the wrong shape: listed twice, not writable, wrong size, or a token account with the wrong mint, owner or state.",
   IllegalOwner: "An account is not owned by the program that must own it. For a vault this is also what a closed vault looks like.",
   UninitializedAccount: "The account is not a live vault of this program.",
@@ -120,7 +122,7 @@ export class VaultError extends Error {
 }
 
 /** The instruction error codes of @solana/kit (`context.__code` of a SolanaError) for the errors the vault programs return. */
-const KIT_CODES: Readonly<Record<number, Exclude<VaultErrorCode, "AmountBelowMinimum" | "CreatesPaused" | "AmountAboveMaximum">>> = {
+const KIT_CODES: Readonly<Record<number, Exclude<VaultErrorCode, "AmountBelowMinimum" | "CreatesPaused" | "AmountAboveMaximum" | "MintNotListed">>> = {
   4615002: "InvalidArgument", 4615003: "InvalidInstructionData", 4615004: "InvalidAccountData", 4615006: "InsufficientFunds",
   4615007: "IncorrectProgramId", 4615008: "MissingRequiredSignature", 4615010: "UninitializedAccount", 4615020: "NotEnoughAccountKeys",
   4615048: "ArithmeticOverflow", 4615049: "UnsupportedSysvar", 4615050: "IllegalOwner",
@@ -182,7 +184,7 @@ export function parseVaultError(e: unknown, operation: VaultOperation | null = n
   const custom = /Custom\D{0,12}?(\d+)/.exec(raw);
   if (custom) {
     const n = Number(custom[1]);
-    const code = n === 1 ? "AmountBelowMinimum" : n === 2 ? "CreatesPaused" : n === 3 ? "AmountAboveMaximum" : null;
+    const code = n === 1 ? "AmountBelowMinimum" : n === 2 ? "CreatesPaused" : n === 3 ? "AmountAboveMaximum" : n === 100 ? "MintNotListed" : null;
     return code === null ? null : new VaultError(code, { instructionIndex, operation, raw });
   }
   for (const n of NAMES) if (new RegExp(`\\b${n}\\b`).test(raw)) return new VaultError(n, { instructionIndex, operation, raw });
@@ -228,7 +230,7 @@ export const solVault = {
 
 // ---------------------------------------------------------------- token vault
 
-export interface TokenCreateAccounts { sender: Address; state: Address; recipient: Address; mint: Address; senderTokenAccount: Address; vaultTokenAccount: Address; systemProgram: Address; tokenProgram: Address; pause: Address }
+export interface TokenCreateAccounts { sender: Address; state: Address; recipient: Address; mint: Address; senderTokenAccount: Address; vaultTokenAccount: Address; systemProgram: Address; tokenProgram: Address; pause: Address; /** The mint list of the token program: read by every create. */ mintList: Address }
 export interface TokenSenderAccounts { sender: Address; state: Address; mint: Address; vaultTokenAccount: Address; senderTokenAccount: Address; tokenProgram: Address }
 export interface TokenReleaseAccounts { state: Address; mint: Address; vaultTokenAccount: Address; recipientTokenAccount: Address; sender: Address; tokenProgram: Address }
 type TokenStored = Pick<TokenVaultState, "sender" | "recipient" | "mint" | "vaultTokenAccount">;
@@ -247,7 +249,7 @@ export const tokenVault = {
     const ix = await getTokenCreateInstruction({ programId, sender: p.sender, recipient: p.recipient, mint: p.mint, senderTokenAccount, nonce: p.nonce, amount: p.amount, delaySeconds: p.delaySeconds, rentLamports: await getTokenStateRent(p.rpc) });
     return {
       instructions: [vta, ix],
-      accounts: { sender, state: ix.state, recipient: p.recipient, mint: p.mint, senderTokenAccount, vaultTokenAccount: ix.vaultTokenAccount, systemProgram: SYSTEM_PROGRAM_ADDRESS, tokenProgram: TOKEN_PROGRAM_ADDRESS, pause: ix.accounts![8].address },
+      accounts: { sender, state: ix.state, recipient: p.recipient, mint: p.mint, senderTokenAccount, vaultTokenAccount: ix.vaultTokenAccount, systemProgram: SYSTEM_PROGRAM_ADDRESS, tokenProgram: TOKEN_PROGRAM_ADDRESS, pause: ix.accounts![8].address, mintList: ix.accounts![9].address },
       state: ix.state,
       bump: ix.bump,
     };

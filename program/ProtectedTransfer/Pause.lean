@@ -64,7 +64,7 @@ def setPauseAllowed (flag : UInt8) (isAuthority isGuardian : Bool) : Bool :=
 
 /-! ## Helpers -/
 
-@[inline] private def keyIs (k : Ptr) (w0 w1 w2 w3 : UInt64) : SolanaM Bool := do
+@[inline] def keyIs (k : Ptr) (w0 w1 w2 w3 : UInt64) : SolanaM Bool := do
   let a ← loadU64 k 0
   let b ← loadU64 k 8
   let c ← loadU64 k 16
@@ -106,7 +106,7 @@ def setPauseAllowed (flag : UInt8) (isAuthority isGuardian : Bool) : Bool :=
 /-- `who` is the upgrade authority of this program, read from its program data account:
     `UpgradeableLoaderState::ProgramData` is [3u32][slot u64][option tag u8][authority 32 bytes].
     A program with no upgrade authority has nobody here. -/
-@[noinline] private def isUpgradeAuthority (who progData : AccountView) (tok : Bool) : SolanaM Bool := do
+@[noinline] def isUpgradeAuthority (who progData : AccountView) (tok : Bool) : SolanaM Bool := do
   AccountView.requireNonDup progData
   SolanaM.require (← dataKeyOk (AccountView.keyPtr progData) tok) Err.invalidArgument
   SolanaM.require (← keyIs (AccountView.ownerPtr progData) LOADER_W0 LOADER_W1 LOADER_W2 LOADER_W3) Err.illegalOwner

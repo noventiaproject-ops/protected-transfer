@@ -7,11 +7,13 @@
   scripts/gen-pause-ids.py --cluster devnet --check program/ProtectedTransfer/PauseIds.lean
   scripts/gen-pause-ids.py --cluster devnet --print
 
-For each program it derives two addresses and writes them as 4 little-endian UInt64 words:
+For each program it derives two addresses and writes them as 4 little-endian UInt64 words, and for the
+token program a third one:
 
   pause account   = program address of seeds ["PAUS" (4 bytes), program id (32 bytes), bump] under the program
   program data    = program address of seeds [program id] under the upgradeable loader
                     (the account that holds the program's upgrade authority)
+  mint list       = program address of seeds ["MINT" (4 bytes), program id (32 bytes), bump] under the token program
 
 The bump is the first of 255, 254, ... that gives an address off the ed25519 curve, as
 `find_program_address` does. Takes public addresses and no keypair. No network.
@@ -22,6 +24,7 @@ from pathlib import Path
 B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 LOADER = "BPFLoaderUpgradeab1e11111111111111111111111"
 PAUSE_TAG = b"PAUS"
+MINTS_TAG = b"MINT"
 P = 2**255 - 19
 D = (-121665 * pow(121666, P - 2, P)) % P
 
@@ -79,28 +82,34 @@ def derive(program_b58):
         raise ValueError("%s is not a 32-byte address" % program_b58)
     pause, bump = find_program_address([PAUSE_TAG, pid], pid)
     data, _ = find_program_address([pid], b58decode(LOADER))
-    return {"pause": pause, "bump": bump, "data": data}
+    mints, mbump = find_program_address([MINTS_TAG, pid], pid)
+    return {"pause": pause, "bump": bump, "data": data, "mints": mints, "mintsBump": mbump}
 
 
-def block(prefix, what, program, d):
+def block(prefix, what, program, d, mints=False):
     pw, dw = words(d["pause"]), words(d["data"])
     lines = ["/-- Pause account of `%s` (%s): `%s`, bump %d. -/" % (program, what, b58encode(d["pause"]), d["bump"])]
     lines += ["abbrev %s_PAUSE_W%d : UInt64 := %s" % (prefix, i, w) for i, w in enumerate(pw)]
     lines += ["abbrev %s_PAUSE_BUMP : UInt8 := %d" % (prefix, d["bump"]), ""]
     lines += ["/-- Program data account of `%s`: `%s`. -/" % (program, b58encode(d["data"]))]
     lines += ["abbrev %s_DATA_W%d : UInt64 := %s" % (prefix, i, w) for i, w in enumerate(dw)]
+    if mints:
+        lines += ["", "/-- Mint list account of `%s`: `%s`, bump %d. -/" % (program, b58encode(d["mints"]), d["mintsBump"])]
+        lines += ["abbrev %s_MINTS_W%d : UInt64 := %s" % (prefix, i, w) for i, w in enumerate(words(d["mints"]))]
+        lines += ["abbrev %s_MINTS_BUMP : UInt8 := %d" % (prefix, d["mintsBump"])]
     return "\n".join(lines)
 
 
 HEAD = """-- SPDX-License-Identifier: Apache-2.0
 -- Copyright 2026 Noventia
 /-
-  ProtectedTransfer.PauseIds: two addresses per program, derived from the {cluster} program ids in
+  ProtectedTransfer.PauseIds: two addresses per program and the mint list of the token program, derived from the {cluster} program ids in
   config/{cluster}-program-ids.json and written by scripts/gen-pause-ids.py (do not edit by hand;
   `scripts/gen-pause-ids.py --cluster {cluster} --check` compares this file with the ids).
 
     pause account = program address of seeds ["PAUS", program id, bump] under the program itself
     program data  = program address of seeds [program id] under the upgradeable loader
+    mint list     = program address of seeds ["MINT", program id, bump] under the token program
 
   Each address is 4 little-endian UInt64 words, as in DeclaredId.lean.
 -/
@@ -119,7 +128,7 @@ def render(cluster, sol, token):
     out = HEAD.format(cluster=cluster)
     out += "\n".join("abbrev LOADER_W%d : UInt64 := %s" % (i, w) for i, w in enumerate(lw)) + "\n\n"
     out += block("SOL", "protected_transfer.so, %s" % cluster, sol, derive(sol)) + "\n\n"
-    out += block("TOKEN", "protected_transfer_token.so, %s" % cluster, token, derive(token)) + "\n\n"
+    out += block("TOKEN", "protected_transfer_token.so, %s" % cluster, token, derive(token), True) + "\n\n"
     out += "end ProtectedTransfer.PauseIds\n"
     return out
 
@@ -141,7 +150,7 @@ def main():
     if a.print:
         for name, p in (("sol", sol), ("token", token)):
             d = derive(p)
-            print(json.dumps({"program": name, "id": p, "pause": b58encode(d["pause"]), "bump": d["bump"], "programData": b58encode(d["data"])}))
+            print(json.dumps({"program": name, "id": p, "pause": b58encode(d["pause"]), "bump": d["bump"], "programData": b58encode(d["data"]), **({"mintList": b58encode(d["mints"]), "mintListBump": d["mintsBump"]} if name == "token" else {})}))
     if a.out:
         Path(a.out).write_text(text, newline="\n")
     if a.check:

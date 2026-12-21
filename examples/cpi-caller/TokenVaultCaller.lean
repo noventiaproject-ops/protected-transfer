@@ -16,7 +16,7 @@
                data: 4, nonce u32 LE, stateBump, 2 bytes padding, amount u64, delay u64, rent u64]
          accounts: operator (S), delegate (W), owner, state (W), recipient, mint, ownerToken (W),
                    vaultToken (W), System Program, SPL Token program, token vault program,
-                   the token vault program's pause account
+                   the token vault program's pause account, the token vault program's mint list
 
   The vault that comes out belongs to the owner: the state records the owner as the sender. So this
   program has no cancel and no reclaim. The owner sends those to the token vault directly with a
@@ -84,7 +84,9 @@ abbrev vaultOpCreateDelegated : UInt8 := 4
   let tokProg ← AccountView.nextCursor sysProg
   let vaultProg ← AccountView.nextCursor tokProg
   let pause ← AccountView.nextCursor vaultProg
+  let mints ← AccountView.nextCursor pause
   AccountView.requireNonDup pause
+  AccountView.requireNonDup mints
   AccountView.requireNonDup operator
   AccountView.requireNonDup delegate
   AccountView.requireNonDup owner
@@ -101,11 +103,11 @@ abbrev vaultOpCreateDelegated : UInt8 := 4
   let bump ← loadU8 ixPtr 1
   -- the inner data must be a create by a delegate
   SolanaM.require ((← loadU8 ixPtr 8) == vaultOpCreateDelegated) Err.invalidInstructionData
-  -- 40 instruction + 160 metas + 560 account infos + 72 seeds = 832 bytes
-  let buf ← stackAlloc 832
+  -- 40 instruction + 176 metas + 616 account infos + 72 seeds = 904 bytes
+  let buf ← stackAlloc 904
   let metas := buf + 40
-  let infos := buf + 200
-  let sbuf  := buf + 760
+  let infos := buf + 216
+  let sbuf  := buf + 832
   writeMeta metas         delegate 1 1
   writeMeta (metas + 16)  owner    0 0
   writeMeta (metas + 32)  st       1 0
@@ -116,6 +118,7 @@ abbrev vaultOpCreateDelegated : UInt8 := 4
   writeMeta (metas + 112) sysProg  0 0
   writeMeta (metas + 128) tokProg  0 0
   writeMeta (metas + 144) pause    0 0
+  writeMeta (metas + 160) mints    0 0
   writeAccountInfo infos         delegate
   writeAccountInfo (infos + 56)  owner
   writeAccountInfo (infos + 112) st
@@ -126,9 +129,10 @@ abbrev vaultOpCreateDelegated : UInt8 := 4
   writeAccountInfo (infos + 392) sysProg
   writeAccountInfo (infos + 448) tokProg
   writeAccountInfo (infos + 504) pause
-  writeInstruction buf (AccountView.keyPtr vaultProg) metas 10 (ixPtr + 8) 32
+  writeAccountInfo (infos + 560) mints
+  writeInstruction buf (AccountView.keyPtr vaultProg) metas 11 (ixPtr + 8) 32
   let signers ← writeDelegateSigner sbuf (AccountView.keyPtr operator) bump
-  let rc ← sysInvokeSignedC buf infos 10 signers 1
+  let rc ← sysInvokeSignedC buf infos 11 signers 1
   SolanaM.require (rc == 0) rc
 
 def entrypoint (input : Ptr) : SolanaM Unit := do
@@ -136,7 +140,7 @@ def entrypoint (input : Ptr) : SolanaM Unit := do
   SolanaM.require (ix.len >= 2) Err.invalidInstructionData
   let op ← loadU8 ix.ptr 0
   if op == opCreateDelegated then
-    SolanaM.require (n >= 12) Err.notEnoughAccountKeys
+    SolanaM.require (n >= 13) Err.notEnoughAccountKeys
     createDelegatedViaCpi a0 ix.ptr ix.len
   else
     SolanaM.fail Err.invalidInstructionData

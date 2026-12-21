@@ -9,7 +9,9 @@
  * Mirrors Token.lean:
  *   op 0 create  data {op u8, nonce u32 LE, bump u8, pad u8×2, amount u64, delay u64, rent u64} (32 bytes)
  *                accounts: sender (S,W), state (W), recipient, mint, senderToken (W), vaultToken (W),
- *                          system program, token program                                 (n >= 8)
+ *                          system program, token program, pause account, mint list       (n >= 10)
+ *                Custom(2): new creates are paused. Custom(100): the mint is not on the program's list.
+ *                Custom(3): the amount is above the mint's ceiling for one vault.
  *                state = PDA([nonce u32 LE, sender], programId); `rent` funds the 168-byte state account.
  *                vaultToken must already exist: an initialized token account of `mint` owned by `state`,
  *                empty, no delegate, no close authority, not native (use getCreateVaultTokenAccountInstruction).
@@ -19,7 +21,7 @@
  *   op 3 reclaim data [3]  same accounts as cancel; from releaseAt + 7 days.
  *   op 4 create by an SPL delegate, same data as op 0 with op = 4
  *                accounts: authority (S,W), owner, state (W), recipient, mint, ownerToken (W), vaultToken (W),
- *                          system program, token program                                 (n >= 9)
+ *                          system program, token program, pause account, mint list       (n >= 11)
  *                state = PDA([nonce u32 LE, owner], programId) and the state records the owner as the sender.
  *                The authority signs, pays the state rent and moves the tokens as the delegate of ownerToken.
  *                Cancel and reclaim belong to the owner; the refund goes to a token account of the owner.
@@ -38,7 +40,7 @@ import {
   type Instruction,
   type TransactionSigner,
 } from "@solana/kit";
-import { assertRentCovers, findPauseAddress, OP, RECLAIM_DELAY_SECONDS, resolveDelaySeconds, SYSTEM_PROGRAM_ADDRESS, type AddressOrSigner } from "../sol/index.ts";
+import { assertRentCovers, findPauseAddress, findProgramDataAddress, OP, RECLAIM_DELAY_SECONDS, resolveDelaySeconds, SYSTEM_PROGRAM_ADDRESS, type AddressOrSigner } from "../sol/index.ts";
 
 export const TOKEN_PROGRAM_ADDRESS = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA" as Address;
 export const TOKEN_2022_PROGRAM_ADDRESS = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb" as Address;
@@ -49,6 +51,15 @@ export const TOKEN_STATE_SIZE = 168;
 /** "NOPTKT01": first 8 bytes of a live state account; zeroed on settle. */
 export const TOKEN_STATE_MAGIC = new TextEncoder().encode("NOPTKT01");
 export const MINT_SIZE = 82;
+/** "NOVMINT1": first 8 bytes of a made mint list account. */
+export const MINT_LIST_MAGIC = new TextEncoder().encode("NOVMINT1");
+/** Mints.lean `mSize`: 16 bytes of header and 8 entries of 40 bytes (mint, cap as u64 LE). */
+export const MINT_LIST_SIZE = 336;
+export const MINT_LIST_SLOTS = 8;
+/** `ProgramError::Custom(100)`: the mint is not on the program's list. Create and create by a delegate only. */
+export const ERR_MINT_NOT_LISTED = 100;
+/** `ProgramError::Custom(3)`: the amount is above the mint's ceiling for one vault. */
+export const ERR_AMOUNT_ABOVE_MINT_CAP = 3;
 export const TOKEN_ACCOUNT_SIZE = 165;
 
 const addr = (a: AddressOrSigner): Address => (typeof a === "string" ? a : a.address);
@@ -185,11 +196,77 @@ export async function getTokenCreateInstruction(p: TokenCreateParams): Promise<I
       { address: SYSTEM_PROGRAM_ADDRESS, role: AccountRole.READONLY },
       tokenMeta,
       { address: (await findPauseAddress({ programId: p.programId }))[0], role: AccountRole.READONLY },
+      { address: (await findMintListAddress({ programId: p.programId }))[0], role: AccountRole.READONLY },
     ],
     data,
     state,
     bump,
     vaultTokenAccount,
+  };
+}
+
+/**
+ * The mint list of the token program: PDA(["MINT", program id], programId). Both creates name it as their last
+ * account, after the pause account. While it does not exist, the program lists no mint and refuses every create.
+ */
+export async function findMintListAddress(p: { programId: Address }): Promise<readonly [Address, number]> {
+  const [list, bump] = await getProgramDerivedAddress({
+    programAddress: p.programId,
+    seeds: [new TextEncoder().encode("MINT"), getAddressEncoder().encode(p.programId)],
+  });
+  return [list, bump] as const;
+}
+
+/** One listed mint: `cap` is the most one create may lock, in the mint's base units. */
+export interface ListedMint { mint: Address; cap: bigint }
+
+/** Decode a mint list account; null when the data is no made mint list. */
+export function decodeMintList(data: Uint8Array): ListedMint[] | null {
+  if (data.length !== MINT_LIST_SIZE) return null;
+  for (let i = 0; i < 8; i++) if (data[i] !== MINT_LIST_MAGIC[i]) return null;
+  const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const out: ListedMint[] = [];
+  for (let i = 0; i < MINT_LIST_SLOTS; i++) {
+    const o = 16 + 40 * i;
+    const cap = dv.getBigUint64(o + 32, true);
+    if (cap !== 0n) out.push({ mint: getAddressDecoder().decode(data.subarray(o, o + 32)), cap });
+  }
+  return out;
+}
+
+/**
+ * Read the mints the program accepts. An account that was not made yet, or is not owned by the program, reads as
+ * an empty list: the same rule the program applies.
+ */
+export async function fetchMintList(rpc: Pick<TokenRpc, "getAccountInfo">, programId: Address): Promise<ListedMint[]> {
+  const [list] = await findMintListAddress({ programId });
+  const { value } = await rpc.getAccountInfo(list, { encoding: "base64" }).send();
+  if (value === null || value.owner !== programId) return [];
+  return decodeMintList(Uint8Array.from(atob(value.data[0]), (c) => c.charCodeAt(0))) ?? [];
+}
+
+/**
+ * SetMintCap (op 7): signed by the upgrade authority of the program only. `cap` above 0 lists the mint with that
+ * ceiling for one create, in base units, or replaces its ceiling; `cap` 0 removes the mint. `rentLamports`
+ * (rent-exempt minimum of 336 bytes) is paid by the signer only when the list account is made, on first use.
+ */
+export async function getSetMintCapInstruction(p: { programId: Address; authority: AddressOrSigner; mint: Address; cap: bigint; rentLamports: bigint }): Promise<Instruction> {
+  const [list] = await findMintListAddress({ programId: p.programId });
+  const data = new Uint8Array(56);
+  const dv = new DataView(data.buffer);
+  data[0] = OP.setMintCap;
+  dv.setBigUint64(8, u64(p.rentLamports, "rentLamports"), true);
+  dv.setBigUint64(16, u64(p.cap, "cap"), true);
+  data.set(getAddressEncoder().encode(p.mint), 24);
+  return {
+    programAddress: p.programId,
+    accounts: [
+      signerMeta(p.authority),
+      { address: list, role: AccountRole.WRITABLE },
+      { address: await findProgramDataAddress({ programId: p.programId }), role: AccountRole.READONLY },
+      { address: SYSTEM_PROGRAM_ADDRESS, role: AccountRole.READONLY },
+    ],
+    data,
   };
 }
 
@@ -259,6 +336,7 @@ export async function getTokenCreateDelegatedInstruction(p: TokenCreateDelegated
       { address: SYSTEM_PROGRAM_ADDRESS, role: AccountRole.READONLY },
       tokenMeta,
       { address: (await findPauseAddress({ programId: p.programId }))[0], role: AccountRole.READONLY },
+      { address: (await findMintListAddress({ programId: p.programId }))[0], role: AccountRole.READONLY },
     ],
     data,
     state,

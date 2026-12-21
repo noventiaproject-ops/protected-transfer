@@ -305,7 +305,7 @@ export async function previewCreateCost(
 // ---------------------------------------------------------------- error texts
 
 /** The codes of the vault programs plus what the System Program and the SPL Token program answer inside a vault instruction. */
-export type VaultUiErrorCode = VaultErrorCode | "InsufficientLamports" | "TokenInsufficientFunds" | "TokenOwnerMismatch" | "TokenAccountFrozen" | "VaultAlreadyExists";
+export type VaultUiErrorCode = VaultErrorCode | "InsufficientLamports" | "TokenInsufficientFunds" | "TokenOwnerMismatch" | "TokenAccountFrozen" | "TokenAmountAboveMaximum" | "VaultAlreadyExists";
 
 export interface VaultErrorText {
   code: VaultUiErrorCode;
@@ -332,6 +332,8 @@ export const VAULT_ERROR_TEXT: Readonly<Record<VaultUiErrorCode, Entry>> = {
   AmountBelowMinimum: T("Amount too small", "The SOL vault takes at least 0.001 SOL.", "Enter 0.001 SOL or more."),
   CreatesPaused: T("New vaults are paused", "The program is not taking new vaults now. Vaults that exist work as before: cancel, release and reclaim.", "Try again later."),
   AmountAboveMaximum: T("Amount too large", "One SOL vault takes at most 5 SOL.", "Enter 5 SOL or less, or split the amount."),
+  MintNotListed: T("Token not supported yet", "The vault program does not take this token yet.", "Choose a token the vault supports."),
+  TokenAmountAboveMaximum: T("Amount too large", "The amount is above the limit of one vault for this token.", "Enter a smaller amount, or split it."),
   InvalidAccountData: T("Account does not fit", "One of the accounts has the wrong shape: wrong mint, wrong owner, not ready, or listed twice.", "Check the token and the recipient, then try again."),
   IllegalOwner: T("Vault not found", "The address is not a live vault. A vault that was cancelled, released or reclaimed is closed and reads like this.", "Refresh the vault's status."),
   UninitializedAccount: T("Vault not found", "The address is not a live vault of this program.", "Refresh the vault's status."),
@@ -398,7 +400,8 @@ export function explainVaultError(e: unknown, o: { operation?: VaultOperation; k
     // The vault programs' own codes. The SPL Token program uses 2 and 3 too (mint mismatch, owner mismatch);
     // the vault programs check both before any token call, so a create does not meet them.
     if (n === 2 && (o.operation === undefined || o.operation === "create")) return pick("CreatesPaused");
-    if (n === 3 && o.kind !== "token" && (o.operation === undefined || o.operation === "create")) return pick("AmountAboveMaximum");
+    if (n === 3 && (o.operation === undefined || o.operation === "create")) return pick(o.kind === "token" ? "TokenAmountAboveMaximum" : "AmountAboveMaximum");
+    if (n === 100 && (o.operation === undefined || o.operation === "create")) return pick("MintNotListed");
     if (n === 4 && (o.kind === "token" || /owner does not match/i.test(raw))) return pick("TokenOwnerMismatch");
     if (n === 17 && (o.kind === "token" || /frozen/i.test(raw))) return pick("TokenAccountFrozen");
     return null;

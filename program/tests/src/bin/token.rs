@@ -19,7 +19,8 @@ fn frz() -> Address { Address::new_from_array([7u8; 32]) } // test freeze author
 const WEEK: i64 = 7 * 86_400;
 fn tok22() -> Address { Address::from_str("TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb").unwrap() }
 
-struct Env { svm: LiteSVM, prog: Address }
+/// `auth`: the test address written as the upgrade authority of the program (no key exists for it).
+struct Env { svm: LiteSVM, prog: Address, auth: Address }
 
 /// The devnet id the program declares (config/devnet-program-ids.json; same id as
 /// program/ProtectedTransfer/DeclaredId.lean). The program fails with IncorrectProgramId anywhere else.
@@ -34,7 +35,10 @@ fn env_at(prog: Address) -> Env {
     let mut svm = LiteSVM::new().with_sigverify(false);
     svm.add_program(prog, &std::fs::read("../build/protected_transfer_token.so").unwrap()).unwrap();
     let mut c = svm.get_sysvar::<Clock>(); c.unix_timestamp = 1_800_000_000; svm.set_sysvar::<Clock>(&c);
-    Env { svm, prog }
+    let auth = Address::new_unique();
+    svm.set_account(auth, Account { lamports: 10_000_000_000, data: vec![], owner: SYS, executable: false, rent_epoch: 0 }).unwrap();
+    set_upgrade_authority(&mut svm, &prog, &auth);
+    Env { svm, prog, auth }
 }
 fn fund(e: &mut Env, who: &Address, l: u64) { e.svm.set_account(*who, Account { lamports: l, data: vec![], owner: SYS, executable: false, rent_epoch: 0 }).unwrap(); }
 fn mk_mint(e: &mut Env, decimals: u8) -> Address {
@@ -65,7 +69,14 @@ macro_rules! tx { ($e:ident, $p:expr, $ix:expr) => {{ let ix = $ix; send(&mut $e
 fn warp(e: &mut Env, s: i64) { let mut c = e.svm.get_sysvar::<Clock>(); c.unix_timestamp += s; e.svm.set_sysvar::<Clock>(&c); }
 
 struct T { s: Address, r: Address, mint: Address, sta: Address, rta: Address, st: Address, bump: u8, vta: Address }
+/// A vault's accounts with the mint on the list (ceiling 1,000 tokens), as every create needs it.
 fn setup(e: &mut Env, nonce: u32) -> T {
+    let t = setup_unlisted(e, nonce);
+    let auth = e.auth;
+    let _ = send(e, &auth, set_mint_cap_ix(e, &auth, &t.mint, 1_000_000_000));
+    t
+}
+fn setup_unlisted(e: &mut Env, nonce: u32) -> T {
     let (s, r) = (Address::new_unique(), Address::new_unique());
     fund(e, &s, 10_000_000_000);
     let mint = mk_mint(e, 6);
@@ -97,6 +108,32 @@ fn set_pause_ix(e: &Env, who: &Address, flag: u8) -> Instruction {
         AccountMeta::new(*who, true), AccountMeta::new(pause_of(&e.prog), false),
         AccountMeta::new_readonly(progdata_of(&e.prog), false), AccountMeta::new_readonly(SYS, false)] }
 }
+/// The mint list of the token program: seeds ["MINT", program id] (ProtectedTransfer/PauseIds.lean holds the same address).
+fn mints_of(prog: &Address) -> Address { Address::find_program_address(&[b"MINT", prog.as_ref()], prog).0 }
+fn set_mint_cap_ix(e: &Env, who: &Address, mint: &Address, cap: u64) -> Instruction {
+    let mut d = vec![0u8; 56]; d[0] = 7; d[8..16].copy_from_slice(&e.svm.minimum_balance_for_rent_exemption(336).to_le_bytes());
+    d[16..24].copy_from_slice(&cap.to_le_bytes()); d[24..56].copy_from_slice(mint.as_ref());
+    Instruction { program_id: e.prog, data: d, accounts: vec![
+        AccountMeta::new(*who, true), AccountMeta::new(mints_of(&e.prog), false),
+        AccountMeta::new_readonly(progdata_of(&e.prog), false), AccountMeta::new_readonly(SYS, false)] }
+}
+fn set_guardian_ix(e: &Env, who: &Address, guardian: &Address) -> Instruction {
+    let mut d = vec![0u8; 48]; d[0] = 6; d[8..16].copy_from_slice(&e.svm.minimum_balance_for_rent_exemption(48).to_le_bytes());
+    d[16..48].copy_from_slice(guardian.as_ref());
+    Instruction { program_id: e.prog, data: d, accounts: vec![
+        AccountMeta::new(*who, true), AccountMeta::new(pause_of(&e.prog), false),
+        AccountMeta::new_readonly(progdata_of(&e.prog), false), AccountMeta::new_readonly(SYS, false)] }
+}
+/// The ceiling the list holds for `mint`, and how many entries hold it. None: the list was not made.
+fn cap_of(e: &Env, mint: &Address) -> Option<(u64, usize)> {
+    let a = e.svm.get_account(&mints_of(&e.prog)).filter(|a| a.owner == e.prog && a.data.len() == 336)?;
+    let hits: Vec<u64> = (0..8).map(|i| 16 + 40 * i).filter(|&o| &a.data[o..o + 32] == mint.as_ref())
+        .map(|o| u64::from_le_bytes(a.data[o + 32..o + 40].try_into().unwrap())).filter(|&c| c != 0).collect();
+    Some((hits.first().copied().unwrap_or(0), hits.len()))
+}
+fn listed_count(e: &Env) -> usize {
+    e.svm.get_account(&mints_of(&e.prog)).map_or(0, |a| (0..8).filter(|i| a.data.len() == 336 && a.data[48 + 40 * i..56 + 40 * i] != [0u8; 8]).count())
+}
 fn paused(e: &Env) -> Option<u8> { e.svm.get_account(&pause_of(&e.prog)).filter(|a| a.owner == e.prog && a.data.len() == 48).map(|a| a.data[8]) }
 fn create_ix(e: &Env, t: &T, nonce: u32, vta: &Address, amount: u64, delay: u64) -> Instruction {
     create_ix_with(e, t, nonce, &t.mint, &t.sta, vta, tok(), amount, delay)
@@ -109,7 +146,7 @@ fn create_ix_with(e: &Env, t: &T, nonce: u32, mint: &Address, sta: &Address, vta
         AccountMeta::new(t.s, true), AccountMeta::new(t.st, false), AccountMeta::new_readonly(t.r, false),
         AccountMeta::new_readonly(*mint, false), AccountMeta::new(*sta, false), AccountMeta::new(*vta, false),
         AccountMeta::new_readonly(SYS, false), AccountMeta::new_readonly(tp, false),
-        AccountMeta::new_readonly(pause_of(&e.prog), false)] }
+        AccountMeta::new_readonly(pause_of(&e.prog), false), AccountMeta::new_readonly(mints_of(&e.prog), false)] }
 }
 fn cancel_ix(e: &Env, t: &T, who: &Address, dest: &Address) -> Instruction { cancel_ix_with(e, t, who, &t.mint, &t.vta, dest) }
 fn cancel_ix_with(e: &Env, t: &T, who: &Address, mint: &Address, vta: &Address, dest: &Address) -> Instruction {
@@ -369,7 +406,7 @@ fn main() {
         tx!(e, &t1.s, create_ix(&e, &t1, 70, &t1.vta, amt, 60)).unwrap();
         tx!(e, &t2.s, create_ix(&e, &t2, 71, &t2.vta, amt, 60)).unwrap();
         let mut wrong = create_ix(&e, &t3, 72, &t3.vta, amt, 60);
-        let last = wrong.accounts.len() - 1;
+        let last = wrong.accounts.len() - 2;
         wrong.accounts[last] = AccountMeta::new_readonly(Address::new_unique(), false);
         let res = tx!(e, &t3.s, wrong);
         check("token_create_with_other_pause_account_rejected", res.is_err() && tbal(&e, &t3.vta) == 0, format!("{:?}", res));
@@ -391,6 +428,84 @@ fn main() {
         check("token_resume_by_upgrade_authority", res.is_ok() && paused(&e) == Some(0), format!("{:?}", res));
         let res = tx!(e, &t3.s, create_ix(&e, &t3, 72, &t3.vta, amt, 60));
         check("token_create_after_resume", res.is_ok() && tbal(&e, &t3.vta) == amt, format!("{:?}", res));
+    }
+    // 9. the mint list: a create needs the mint on the list and the amount inside its ceiling
+    {
+        let mut e = env();
+        let (auth, x, g) = (e.auth, Address::new_unique(), Address::new_unique());
+        fund(&mut e, &x, 1_000_000_000); fund(&mut e, &g, 1_000_000_000);
+        let cap = 500_000_000u64;
+        let t = setup_unlisted(&mut e, 80);
+        let big = mk_ta(&mut e, &t.mint, &t.s, 2_000_000_000);
+        let mk = |e: &Env, n: u32, vta: &Address, a: u64| create_ix_with(e, &t, n, &t.mint, &big, vta, tok(), a, 60);
+        let res = tx!(e, &t.s, mk(&e, 80, &t.vta, amt));
+        check("token_create_with_list_not_made_rejected", res.as_ref().err().map_or(false, |m| m.contains("Custom(100)")) && tbal(&e, &t.vta) == 0, format!("{:?}", res));
+        let res = tx!(e, &x, set_mint_cap_ix(&e, &x, &t.mint, cap));
+        check("token_set_mint_cap_by_stranger_rejected", res.is_err() && cap_of(&e, &t.mint).is_none(), format!("{:?}", res));
+        tx!(e, &auth, set_guardian_ix(&e, &auth, &g)).unwrap();
+        let res = tx!(e, &g, set_mint_cap_ix(&e, &g, &t.mint, cap));
+        check("token_set_mint_cap_by_guardian_rejected", res.is_err() && cap_of(&e, &t.mint).is_none(), format!("{:?}", res));
+        let other = mk_mint(&mut e, 6);
+        let res = tx!(e, &auth, set_mint_cap_ix(&e, &auth, &other, cap));
+        check("token_set_mint_cap_by_upgrade_authority", res.is_ok() && cap_of(&e, &other) == Some((cap, 1)), format!("{:?}", res));
+        let res = tx!(e, &t.s, mk(&e, 80, &t.vta, amt));
+        check("token_create_with_mint_not_listed_rejected", res.as_ref().err().map_or(false, |m| m.contains("Custom(100)")) && tbal(&e, &t.vta) == 0, format!("{:?}", res));
+        tx!(e, &auth, set_mint_cap_ix(&e, &auth, &t.mint, cap)).unwrap();
+        let mut wrong = mk(&e, 80, &t.vta, amt);
+        let last = wrong.accounts.len() - 1;
+        wrong.accounts[last] = AccountMeta::new_readonly(pause_of(&e.prog), false);
+        let res = tx!(e, &t.s, wrong);
+        check("token_create_with_other_list_account_rejected", res.is_err() && tbal(&e, &t.vta) == 0, format!("{:?}", res));
+        let res = tx!(e, &t.s, mk(&e, 80, &t.vta, cap + 1));
+        check("token_create_above_mint_cap_rejected", res.as_ref().err().map_or(false, |m| m.contains("Custom(3)")) && tbal(&e, &t.vta) == 0, format!("{:?}", res));
+        let res = tx!(e, &t.s, mk(&e, 80, &t.vta, cap));
+        check("token_create_at_mint_cap", res.is_ok() && tbal(&e, &t.vta) == cap, format!("{:?}", res));
+        // a new ceiling replaces the old one in the same entry
+        let res = tx!(e, &auth, set_mint_cap_ix(&e, &auth, &t.mint, 10_000_000));
+        check("token_mint_cap_update_keeps_one_entry", res.is_ok() && cap_of(&e, &t.mint) == Some((10_000_000, 1)) && listed_count(&e) == 2, format!("{:?}", res));
+        let (st2, _) = Address::find_program_address(&[&81u32.to_le_bytes(), t.s.as_ref()], &e.prog);
+        let vta2 = mk_ta(&mut e, &t.mint, &st2, 0);
+        let mut t2 = T { s: t.s, r: t.r, mint: t.mint, sta: big, rta: t.rta, st: st2, bump: 0, vta: vta2 };
+        t2.bump = Address::find_program_address(&[&81u32.to_le_bytes(), t.s.as_ref()], &e.prog).1;
+        let mk2 = |e: &Env, a: u64| create_ix_with(e, &t2, 81, &t2.mint, &big, &t2.vta, tok(), a, 60);
+        let res = tx!(e, &t.s, mk2(&e, 10_000_001));
+        check("token_create_above_lowered_cap_rejected", res.as_ref().err().map_or(false, |m| m.contains("Custom(3)")), format!("{:?}", res));
+        // removal: by the authority only, and only of a mint that is listed
+        let res = tx!(e, &x, set_mint_cap_ix(&e, &x, &t.mint, 0));
+        check("token_mint_removal_by_stranger_rejected", res.is_err() && cap_of(&e, &t.mint) == Some((10_000_000, 1)), format!("{:?}", res));
+        let unlisted = mk_mint(&mut e, 6);
+        let res = tx!(e, &auth, set_mint_cap_ix(&e, &auth, &unlisted, 0));
+        check("token_removal_of_unlisted_mint_rejected", res.is_err() && listed_count(&e) == 2, format!("{:?}", res));
+        let res = tx!(e, &auth, set_mint_cap_ix(&e, &auth, &SYS, cap));
+        check("token_set_cap_for_zero_mint_rejected", res.is_err() && listed_count(&e) == 2, format!("{:?}", res));
+        let res = tx!(e, &auth, set_mint_cap_ix(&e, &auth, &t.mint, 0));
+        check("token_mint_removed", res.is_ok() && cap_of(&e, &t.mint) == Some((0, 0)) && cap_of(&e, &other) == Some((cap, 1)), format!("{:?}", res));
+        let res = tx!(e, &t.s, mk2(&e, amt));
+        check("token_create_after_mint_removed_rejected", res.as_ref().err().map_or(false, |m| m.contains("Custom(100)")) && tbal(&e, &t2.vta) == 0, format!("{:?}", res));
+        // the vault made while the mint was listed pays out with the mint off the list
+        let tv = T { s: t.s, r: t.r, mint: t.mint, sta: big, rta: t.rta, st: t.st, bump: t.bump, vta: t.vta };
+        warp(&mut e, 60);
+        let res = tx!(e, &x, release_ix(&e, &tv, &tv.mint, &tv.rta));
+        check("token_release_after_mint_removed", res.is_ok() && tbal(&e, &tv.rta) == cap && gone(&e, &tv.vta), format!("{:?}", res));
+        // the list holds 8 mints and no more; a removal frees a place
+        let mut more = vec![];
+        for _ in 0..7 { let m = mk_mint(&mut e, 6); tx!(e, &auth, set_mint_cap_ix(&e, &auth, &m, cap)).unwrap(); more.push(m); }
+        let ninth = mk_mint(&mut e, 6);
+        let res = tx!(e, &auth, set_mint_cap_ix(&e, &auth, &ninth, cap));
+        check("token_ninth_mint_rejected", res.is_err() && listed_count(&e) == 8, format!("{:?}", res));
+        let res = tx!(e, &auth, set_mint_cap_ix(&e, &auth, &more[6], 7));
+        check("token_update_in_full_list", res.is_ok() && cap_of(&e, &more[6]) == Some((7, 1)) && listed_count(&e) == 8, format!("{:?}", res));
+        tx!(e, &auth, set_mint_cap_ix(&e, &auth, &more[2], 0)).unwrap();
+        let res = tx!(e, &auth, set_mint_cap_ix(&e, &auth, &ninth, cap));
+        check("token_mint_takes_freed_place", res.is_ok() && cap_of(&e, &ninth) == Some((cap, 1)) && listed_count(&e) == 8 && cap_of(&e, &other) == Some((cap, 1)), format!("{:?}", res));
+    }
+    // 10. a vault of a mint that left the list: cancel works as before
+    {
+        let mut e = env(); let t = setup(&mut e, 90); let auth = e.auth;
+        tx!(e, &t.s, create_ix(&e, &t, 90, &t.vta, amt, 60)).unwrap();
+        tx!(e, &auth, set_mint_cap_ix(&e, &auth, &t.mint, 0)).unwrap();
+        let res = tx!(e, &t.s, cancel_ix(&e, &t, &t.s, &t.sta));
+        check("token_cancel_after_mint_removed", res.is_ok() && tbal(&e, &t.sta) == 100_000_000 && gone(&e, &t.vta), format!("{:?}", res));
     }
     println!("\n{pass} passed, {fail} failed"); if fail > 0 { std::process::exit(1) }
 }

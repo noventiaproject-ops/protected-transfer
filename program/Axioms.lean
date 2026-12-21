@@ -23,3 +23,12 @@ open ProtectedTransfer.Verify
 #print axioms stranger_cannot_set_pause
 #print axioms set_pause_flag_is_bit
 #print axioms maxAmount_eq
+#print axioms unlisted_mint_rejected
+#print axioms list_never_made_lists_nothing
+#print axioms mint_listed_iff_entry_found
+#print axioms within_cap_iff
+#print axioms zero_cap_accepts_nothing
+#print axioms update_goes_to_own_entry
+#print axioms set_cap_writes_inside_list
+#print axioms removal_needs_own_entry
+#print axioms mSize_eq

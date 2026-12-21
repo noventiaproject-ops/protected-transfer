@@ -25,6 +25,7 @@ import { Clock, FailedTransactionMetadata, LiteSVM } from "litesvm";
 import { replayReader, type Fixture } from "../../../client/src/lookalike/fixtures.ts";
 import type { ParsedTx } from "../../../client/src/lookalike/rpc.ts";
 import { SYSTEM_PROGRAM_ADDRESS } from "../../../client/src/sol/index.ts";
+import { mintLister } from "../../../client/test/fixtures/mint-list.ts";
 import { TOKEN_2022_PROGRAM_ADDRESS, TOKEN_PROGRAM_ADDRESS, decodeTokenVault, findAssociatedTokenAddress } from "../../../client/src/token/index.ts";
 import { DemoAgent, memoryVaultStore, resolveReviewTimerSeconds, type PaymentResult } from "../src/agent.ts";
 import { clusterOf, DEVNET_GENESIS_HASH, isLocalRpcUrl, MAINNET_GENESIS_HASH, TESTNET_GENESIS_HASH, type Chain } from "../src/chain.ts";
@@ -76,12 +77,15 @@ const enc = getAddressEncoder();
 function setAcc(svm: LiteSVM, address: Address, owner: Address, data: Uint8Array) {
   svm.setAccount({ address, lamports: lamports(BigInt(svm.minimumBalanceForRentExemption(BigInt(data.length)))), data, programAddress: owner, executable: false, space: BigInt(data.length) });
 }
+/** Test set-up: puts a mint on the token vault program's list (client/test/fixtures/mint-list.ts). */
+const listMint = await mintLister(PROGRAM);
 function mkMint(svm: LiteSVM, mint: Address, owner: Address = TOKEN_PROGRAM_ADDRESS) {
   const d = new Uint8Array(82);
   d[0] = 1; d.set(enc.encode(testAddr(0x99)), 4);
   new DataView(d.buffer).setBigUint64(36, 1_000_000_000_000n, true);
   d[44] = DECIMALS; d[45] = 1;
   setAcc(svm, mint, owner, d);
+  if (owner === TOKEN_PROGRAM_ADDRESS) listMint(svm, mint);
 }
 function mkTokenAccount(svm: LiteSVM, at: Address, mint: Address, owner: Address, amount: bigint, prog: Address = TOKEN_PROGRAM_ADDRESS) {
   const d = new Uint8Array(165);
@@ -586,6 +590,8 @@ test("a test mint of your own: created from the wallet and a seed, 6 decimals, t
   assert.equal(getAddressDecoder().decode(m.data.subarray(4, 36)), AGENT, "the wallet is the mint authority");
   assert.equal(new DataView(m.data.buffer, m.data.byteOffset).getUint32(46, true), 0, "no freeze authority");
   assert.equal(tbal(svm, first.tokenAccount), 5_000_000_000n);
+  // the vault takes listed mints only: here the test puts this mint on the list, as the upgrade authority would
+  listMint(svm, first.mint);
   // a second run mints more into the same mint and account
   const again = await getTestMintInstructions({ wallet: AGENT, amount: 1_000_000n, mintRent, mintExists: true });
   assert.deepEqual([again.mint, again.tokenAccount, again.instructions.length], [first.mint, first.tokenAccount, 2]);

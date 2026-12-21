@@ -20,6 +20,7 @@ import {
 import { Clock, FailedTransactionMetadata, LiteSVM } from "litesvm";
 import { replayReader } from "../../../client/src/lookalike/fixtures.ts";
 import { SYSTEM_PROGRAM_ADDRESS } from "../../../client/src/sol/index.ts";
+import { mintLister } from "../../../client/test/fixtures/mint-list.ts";
 import { TOKEN_PROGRAM_ADDRESS, findAssociatedTokenAddress, getTokenReleaseInstruction, decodeTokenVault } from "../../../client/src/token/index.ts";
 import { CHECK_PRICING_NOTE, DemoAgent, memoryVaultStore, type CheckPricing } from "../../demo-agent/src/agent.ts";
 import type { Chain } from "../../demo-agent/src/chain.ts";
@@ -56,12 +57,15 @@ const enc = getAddressEncoder();
 function setAcc(svm: LiteSVM, address: Address, owner: Address, data: Uint8Array) {
   svm.setAccount({ address, lamports: lamports(BigInt(svm.minimumBalanceForRentExemption(BigInt(data.length)))), data, programAddress: owner, executable: false, space: BigInt(data.length) });
 }
+/** Test set-up: puts a mint on the token vault program's list (client/test/fixtures/mint-list.ts). */
+const listMint = await mintLister(PROGRAM);
 function mkMint(svm: LiteSVM, mint: Address) {
   const d = new Uint8Array(82);
   d[0] = 1; d.set(enc.encode(testAddr(0x99)), 4);
   new DataView(d.buffer).setBigUint64(36, 1_000_000_000_000n, true);
   d[44] = DECIMALS; d[45] = 1;
   setAcc(svm, mint, TOKEN_PROGRAM_ADDRESS, d);
+  listMint(svm, mint);
 }
 function mkTokenAccount(svm: LiteSVM, at: Address, mint: Address, owner: Address, amount: bigint) {
   const d = new Uint8Array(165);

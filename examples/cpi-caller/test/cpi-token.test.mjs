@@ -37,6 +37,8 @@ const u32 = (n) => { const b = new Uint8Array(4); new DataView(b.buffer).setUint
 const TAG = new TextEncoder().encode('DLGT');
 
 const fund = (svm, a, l) => svm.setAccount({ address: a, lamports: lamports(l), data: new Uint8Array(), programAddress: SYSTEM, executable: false, space: 0n });
+/** The mint list of the token vault program at its devnet id: PDA(["MINT", program id]). */
+const MINT_LIST = 'Ut9suRbfF6wy8NfoQqcR1etifUeXd5K141hKbvg64Us';
 const setData = (svm, address, data) => svm.setAccount({ address, lamports: lamports(BigInt(svm.minimumBalanceForRentExemption(BigInt(data.length)))), data, programAddress: TOKEN, executable: false, space: BigInt(data.length) });
 function mkTokenAccount(svm, at, owner, amount) {
   const d = new Uint8Array(165);
@@ -55,6 +57,10 @@ function env() {
   const m = new Uint8Array(82);
   m[0] = 1; m.set(enc(addr(0x99)), 4); new DataView(m.buffer).setBigUint64(36, 1_000_000_000_000n, true); m[44] = 6; m[45] = 1;
   setData(svm, MINT, m);
+  // the mint is on the token vault program's list (set-up only: the list account is written as the program holds it)
+  const list = new Uint8Array(336);
+  list.set(new TextEncoder().encode('NOVMINT1'), 0); list.set(enc(MINT), 16); new DataView(list.buffer).setBigUint64(48, 1_000_000_000_000n, true);
+  svm.setAccount({ address: MINT_LIST, lamports: lamports(BigInt(svm.minimumBalanceForRentExemption(336n))), data: list, programAddress: VAULT, executable: false, space: 336n });
   mkTokenAccount(svm, PAYOUT_TA, OWNER, START);
   mkTokenAccount(svm, RECIPIENT_TA, RECIPIENT, 0n);
   return svm;
@@ -102,7 +108,9 @@ async function createViaCpi(svm, operator, nonce, o = {}) {
     { address: vaultTa, role: AccountRole.WRITABLE }, { address: SYSTEM, role: AccountRole.READONLY }, { address: TOKEN, role: AccountRole.READONLY },
     { address: o.vaultProgram ?? VAULT, role: AccountRole.READONLY },
     // the token vault program's pause account: PDA(["PAUS", program id]); every create names it
-    { address: '5SPkXXbKuuz7HqAKZv2j64Taboc8U35N96HawNcdzAD1', role: AccountRole.READONLY }] };
+    { address: '5SPkXXbKuuz7HqAKZv2j64Taboc8U35N96HawNcdzAD1', role: AccountRole.READONLY },
+    // its mint list: PDA(["MINT", program id]); every token create names it after the pause account
+    { address: MINT_LIST, role: AccountRole.READONLY }] };
   return { delegate, state, vaultTa, rent, res: send(svm, [createVaultTa(state, vaultTa), ix]) };
 }
 const directCancel = (who, v, signs = true) => ({ programAddress: VAULT, data: new Uint8Array([1]), accounts: [{ address: who, role: signs ? AccountRole.WRITABLE_SIGNER : AccountRole.WRITABLE },

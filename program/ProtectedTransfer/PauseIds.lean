@@ -1,12 +1,13 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright 2026 Noventia
 /-
-  ProtectedTransfer.PauseIds: two addresses per program, derived from the devnet program ids in
+  ProtectedTransfer.PauseIds: two addresses per program and the mint list of the token program, derived from the devnet program ids in
   config/devnet-program-ids.json and written by scripts/gen-pause-ids.py (do not edit by hand;
   `scripts/gen-pause-ids.py --cluster devnet --check` compares this file with the ids).
 
     pause account = program address of seeds ["PAUS", program id, bump] under the program itself
     program data  = program address of seeds [program id] under the upgradeable loader
+    mint list     = program address of seeds ["MINT", program id, bump] under the token program
 
   Each address is 4 little-endian UInt64 words, as in DeclaredId.lean.
 -/
@@ -47,5 +48,12 @@ abbrev TOKEN_DATA_W0 : UInt64 := 0x7db39c91394efc57
 abbrev TOKEN_DATA_W1 : UInt64 := 0x011398ea73147a00
 abbrev TOKEN_DATA_W2 : UInt64 := 0xd54730dd2d810a6c
 abbrev TOKEN_DATA_W3 : UInt64 := 0x02f56dc1dc41738a
+
+/-- Mint list account of `8F9a5e1k4VsgUtiT43ZbdrvrRL3Rb8ptumqmqE2aomVo`: `Ut9suRbfF6wy8NfoQqcR1etifUeXd5K141hKbvg64Us`, bump 255. -/
+abbrev TOKEN_MINTS_W0 : UInt64 := 0x97dc050053852407
+abbrev TOKEN_MINTS_W1 : UInt64 := 0x6558b48ac1d5bb44
+abbrev TOKEN_MINTS_W2 : UInt64 := 0x1b8d6cabcbf0da0b
+abbrev TOKEN_MINTS_W3 : UInt64 := 0x944db14a51a86272
+abbrev TOKEN_MINTS_BUMP : UInt8 := 255
 
 end ProtectedTransfer.PauseIds

@@ -89,7 +89,7 @@ export const UPGRADEABLE_LOADER_ADDRESS = "BPFLoaderUpgradeab1e11111111111111111
 /** "NOVPTV01" — first 8 bytes of a live vault; zeroed once the vault is cancelled or released. */
 export const VAULT_MAGIC = new TextEncoder().encode("NOVPTV01");
 
-export const OP = { create: 0, cancel: 1, release: 2, reclaim: 3, setPause: 5, setGuardian: 6 } as const;
+export const OP = { create: 0, cancel: 1, release: 2, reclaim: 3, setPause: 5, setGuardian: 6, setMintCap: 7 } as const;
 
 export type AddressOrSigner = Address | TransactionSigner;
 const addr = (a: AddressOrSigner): Address => (typeof a === "string" ? a : a.address);

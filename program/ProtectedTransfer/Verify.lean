@@ -475,4 +475,53 @@ theorem set_pause_flag_is_bit {f : UInt8} {a g : Bool} (h : Pause.setPauseAllowe
 /-- The SOL ceiling is 5 SOL and sits above the minimum, so some amount is always accepted. -/
 theorem maxAmount_eq : maxAmount = 5000000000 ∧ minAmount ≤ maxAmount := by decide
 
+/-! ## The mint list of the token program
+
+The list is read by the two creates alone. Like the pause flag, it is no input of `payoutStep`, so the
+theorems on cancel, release and reclaim hold word for word for a vault whose mint left the list. -/
+
+/-- **A mint that is not on the list is refused**: a scan that found no entry lists nothing. -/
+theorem unlisted_mint_rejected (made : Bool) : Mints.mintListed made Mints.mSlots = false := by
+  simp [Mints.mintListed]
+
+/-- A list account that was not made yet lists no mint at all. -/
+theorem list_never_made_lists_nothing (slot : UInt64) : Mints.mintListed false slot = false := by
+  simp [Mints.mintListed]
+
+/-- With the list made, a mint is listed exactly when the scan found its entry inside the list. -/
+theorem mint_listed_iff_entry_found (slot : UInt64) :
+    Mints.mintListed true slot = true ↔ slot < Mints.mSlots := by
+  simp [Mints.mintListed]
+
+/-- **A create takes at most the mint's ceiling.** -/
+theorem within_cap_iff (cap amount : UInt64) : Mints.withinCap cap amount = true ↔ amount ≤ cap := by
+  simp [Mints.withinCap]
+
+/-- A ceiling of 0 accepts no amount a create can carry (a create requires `amount > 0`). -/
+theorem zero_cap_accepts_nothing {amount : UInt64} (h : Mints.withinCap 0 amount = true) : amount = 0 := by
+  have := (within_cap_iff 0 amount).mp h
+  exact UInt64.le_antisymm this (UInt64.zero_le)
+
+/-- A write for a mint that has an entry goes to that entry: one mint has at most one entry. -/
+theorem update_goes_to_own_entry {hit : UInt64} (free : UInt64) (h : hit < Mints.mSlots) :
+    Mints.targetSlot hit free = hit := by
+  simp [Mints.targetSlot, h]
+
+/-- **Every write lands inside the list**: the entry written is one of the 8. -/
+theorem set_cap_writes_inside_list {cap hit free : UInt64} (h : Mints.setCapAllowed cap hit free = true) :
+    Mints.targetSlot hit free < Mints.mSlots := by
+  unfold Mints.setCapAllowed at h
+  by_cases hc : cap = 0
+  · simp [hc] at h
+    simp [Mints.targetSlot, h]
+  · simpa [hc] using h
+
+/-- A removal needs the mint's own entry: it can clear no other mint's. -/
+theorem removal_needs_own_entry {hit free : UInt64} (h : Mints.setCapAllowed 0 hit free = true) :
+    hit < Mints.mSlots := by
+  simpa [Mints.setCapAllowed] using h
+
+/-- The list account is its header and 8 entries, no more. -/
+theorem mSize_eq : Mints.mSize = Mints.offEntries + Mints.mSlots * Mints.entrySize := by decide
+
 end ProtectedTransfer.Verify
