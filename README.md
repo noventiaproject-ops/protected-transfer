@@ -485,6 +485,13 @@ Toolchain used for the numbers here:
 sha256sum program/build/*.so
 ```
 
+The same steps run on GitHub for every push (`.github/workflows/build-and-check.yml`): both programs are built with
+stock Lean 4.36.0, the SHA-256 of every built `.so` is printed, the two programs are compared with the hashes in
+REVIEW.md and with the bytes devnet holds (`scripts/check-onchain-bytes.mjs`, two read-only RPC calls per program), the
+proofs are checked and the tests run. The logs and the built files are kept with each run. The workflow holds no secret
+and no key, and it sends no transaction. On a branch other than `main` a difference from the chain is printed and the
+run goes on, because such a branch can hold a build that is not deployed.
+
 Expected `sha256` of the built programs (REVIEW.md §0 is the reference the scripts read):
 
 <!-- readme-build-hashes:begin -->
