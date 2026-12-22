@@ -25,9 +25,9 @@ set -euo pipefail
 
 # ---- fixed facts ---------------------------------------------------------------------------------------
 # git object ids of the program sources the two builds recorded in REVIEW.md were made from (git rev-parse HEAD:<path>)
-SOURCES="0b7ca154a9c3df233f020e3eb977283c6ead28da:program/ProtectedTransfer
+SOURCES="123df92f9092b466a0f26dd13976d5744cdd0a5d:program/ProtectedTransfer
 3b0cdc0516b031557aec5106fa79f915ba19ae2a:program/ProtectedTransfer.lean
-3f5a8c293dddf3d216f7af4370a75fcad739257d:program/Axioms.lean
+d250721a55169e65c44d12bd0c6f4c19a70120f3:program/Axioms.lean
 00f848359b1cdaf7c12cd6b7acc5b4364752e154:program/lean-toolchain
 8eba2bbbb01de950890db73060b4254dd27f4e3e:program/lake-manifest.json
 70fdc11899b88d5b99689c47112a622bd7739e6c:config"
