@@ -433,4 +433,95 @@ theorem recorded_sender_is_owner {d ownerKey : Ptr} {s s' : SvmState}
   unfold pubkeyEq rawLoadU64
   simp [Bind.bind, SolanaM.bind, Pure.pure, SolanaM.pure, a0, a1, a2, a3, b0, b1, b2, b3]
 
+/-! ## The pause for new creates, and the SOL ceiling
+
+The pause is read by `create` alone. `payoutStep`, which every cancel, release and reclaim goes through,
+takes the instruction, the sender check, two times and two amounts: no pause flag is among its inputs,
+so the theorems above hold word for word whether creates are paused or not. -/
+
+/-- A pause account that was not made yet lets every create go on. -/
+theorem create_allowed_when_never_made (p : UInt8) : Pause.createAllowed false p = true := by
+  simp [Pause.createAllowed]
+
+/-- With the pause account made, a create goes on exactly when the flag is 0. -/
+theorem create_allowed_iff_flag_zero (p : UInt8) : Pause.createAllowed true p = true ↔ p = 0 := by
+  simp [Pause.createAllowed]
+
+/-- **A resume needs the upgrade authority**: nobody else can clear the flag. -/
+theorem resume_needs_upgrade_authority {a g : Bool} (h : Pause.setPauseAllowed 0 a g = true) : a = true := by
+  simpa [Pause.setPauseAllowed] using h
+
+/-- **The guardian can pause and nothing else**: the only flag it may write is 1. -/
+theorem guardian_only_pauses {f : UInt8} (h : Pause.setPauseAllowed f false true = true) : f = 1 := by
+  unfold Pause.setPauseAllowed at h
+  by_cases h1 : f = 1
+  · exact h1
+  · simp [h1] at h
+
+/-- A signer that is neither the upgrade authority nor the guardian can write no flag at all. -/
+theorem stranger_cannot_set_pause (f : UInt8) : Pause.setPauseAllowed f false false = false := by
+  unfold Pause.setPauseAllowed
+  by_cases h1 : f = 1 <;> by_cases h0 : f = 0 <;> simp [h1, h0]
+
+/-- Only 0 and 1 are ever written as the flag. -/
+theorem set_pause_flag_is_bit {f : UInt8} {a g : Bool} (h : Pause.setPauseAllowed f a g = true) : f = 0 ∨ f = 1 := by
+  unfold Pause.setPauseAllowed at h
+  by_cases h1 : f = 1
+  · exact Or.inr h1
+  · by_cases h0 : f = 0
+    · exact Or.inl h0
+    · simp [h1, h0] at h
+
+/-- The SOL ceiling is 5 SOL and sits above the minimum, so some amount is always accepted. -/
+theorem maxAmount_eq : maxAmount = 5000000000 ∧ minAmount ≤ maxAmount := by decide
+
+/-! ## The mint list of the token program
+
+The list is read by the two creates alone. Like the pause flag, it is no input of `payoutStep`, so the
+theorems on cancel, release and reclaim hold word for word for a vault whose mint left the list. -/
+
+/-- **A mint that is not on the list is refused**: a scan that found no entry lists nothing. -/
+theorem unlisted_mint_rejected (made : Bool) : Mints.mintListed made Mints.mSlots = false := by
+  simp [Mints.mintListed]
+
+/-- A list account that was not made yet lists no mint at all. -/
+theorem list_never_made_lists_nothing (slot : UInt64) : Mints.mintListed false slot = false := by
+  simp [Mints.mintListed]
+
+/-- With the list made, a mint is listed exactly when the scan found its entry inside the list. -/
+theorem mint_listed_iff_entry_found (slot : UInt64) :
+    Mints.mintListed true slot = true ↔ slot < Mints.mSlots := by
+  simp [Mints.mintListed]
+
+/-- **A create takes at most the mint's ceiling.** -/
+theorem within_cap_iff (cap amount : UInt64) : Mints.withinCap cap amount = true ↔ amount ≤ cap := by
+  simp [Mints.withinCap]
+
+/-- A ceiling of 0 accepts no amount a create can carry (a create requires `amount > 0`). -/
+theorem zero_cap_accepts_nothing {amount : UInt64} (h : Mints.withinCap 0 amount = true) : amount = 0 := by
+  have := (within_cap_iff 0 amount).mp h
+  exact UInt64.le_antisymm this (UInt64.zero_le)
+
+/-- A write for a mint that has an entry goes to that entry: one mint has at most one entry. -/
+theorem update_goes_to_own_entry {hit : UInt64} (free : UInt64) (h : hit < Mints.mSlots) :
+    Mints.targetSlot hit free = hit := by
+  simp [Mints.targetSlot, h]
+
+/-- **Every write lands inside the list**: the entry written is one of the 8. -/
+theorem set_cap_writes_inside_list {cap hit free : UInt64} (h : Mints.setCapAllowed cap hit free = true) :
+    Mints.targetSlot hit free < Mints.mSlots := by
+  unfold Mints.setCapAllowed at h
+  by_cases hc : cap = 0
+  · simp [hc] at h
+    simp [Mints.targetSlot, h]
+  · simpa [hc] using h
+
+/-- A removal needs the mint's own entry: it can clear no other mint's. -/
+theorem removal_needs_own_entry {hit free : UInt64} (h : Mints.setCapAllowed 0 hit free = true) :
+    hit < Mints.mSlots := by
+  simpa [Mints.setCapAllowed] using h
+
+/-- The list account is its header and 8 entries, no more. -/
+theorem mSize_eq : Mints.mSize = Mints.offEntries + Mints.mSlots * Mints.entrySize := by decide
+
 end ProtectedTransfer.Verify

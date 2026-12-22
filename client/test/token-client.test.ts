@@ -23,6 +23,7 @@ import {
   getTokenReleaseInstruction, getTokenStateRent, prepareTokenCreate,
 } from "../src/token/index.ts";
 
+import { mintLister } from "./fixtures/mint-list.ts";
 const SO = new URL("../../program/build/protected_transfer_token.so", import.meta.url);
 const testAddr = (b: number) => getAddressDecoder().decode(new Uint8Array(32).fill(b));
 /** Declared devnet ids (config/devnet-program-ids.json): the program rejects every instruction elsewhere. */
@@ -42,6 +43,8 @@ const AMOUNT = 25_000_000n; // 25 tokens at 6 decimals
 const START = 100_000_000n;
 
 const enc = getAddressEncoder();
+/** Test set-up: puts a mint on the token program's list (fixtures/mint-list.ts). */
+const listMint = await mintLister(PROGRAM);
 function setAcc(svm: LiteSVM, address: Address, owner: Address, data: Uint8Array) {
   svm.setAccount({ address, lamports: lamports(BigInt(svm.minimumBalanceForRentExemption(BigInt(data.length)))), data, programAddress: owner, executable: false, space: BigInt(data.length) });
 }
@@ -51,6 +54,7 @@ function mkMint(svm: LiteSVM, mint: Address, owner: Address = TOKEN_PROGRAM_ADDR
   new DataView(d.buffer).setBigUint64(36, 1_000_000_000_000n, true);
   d[44] = DECIMALS; d[45] = 1;
   setAcc(svm, mint, owner, d);
+  if (owner === TOKEN_PROGRAM_ADDRESS) listMint(svm, mint);
 }
 function mkTokenAccount(svm: LiteSVM, at: Address, mint: Address, owner: Address, amount: bigint, prog: Address = TOKEN_PROGRAM_ADDRESS) {
   const d = new Uint8Array(165);

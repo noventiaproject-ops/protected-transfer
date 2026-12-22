@@ -51,6 +51,41 @@ fn send(e: &mut Env, payer: &Address, ix: Instruction) -> Result<u64, String> {
     r
 }
 
+/// The upgradeable loader: the owner of every program data account.
+fn loader() -> Address { Address::from_str("BPFLoaderUpgradeab1e11111111111111111111111").unwrap() }
+/// The pause account of a program: seeds ["PAUS", program id] (ProtectedTransfer/PauseIds.lean holds the same address).
+fn pause_of(prog: &Address) -> Address { Address::find_program_address(&[b"PAUS", prog.as_ref()], prog).0 }
+/// The program data account of a program, where its upgrade authority is written.
+fn progdata_of(prog: &Address) -> Address { Address::find_program_address(&[prog.as_ref()], &loader()).0 }
+/// Write `authority` (or none) as the upgrade authority in the program data account, keeping the program bytes
+/// when LiteSVM made one. No key is involved: signature checks are off and the authority is a test address.
+fn set_upgrade_authority(svm: &mut LiteSVM, prog: &Address, authority: Option<&Address>) {
+    let pd = progdata_of(prog);
+    let mut acc = svm.get_account(&pd).unwrap_or(Account { lamports: 1_000_000_000, data: vec![], owner: loader(), executable: false, rent_epoch: 0 });
+    if acc.data.len() < 45 { acc.data.resize(45, 0); }
+    acc.data[0..4].copy_from_slice(&3u32.to_le_bytes());
+    acc.owner = loader();
+    match authority { Some(a) => { acc.data[12] = 1; acc.data[13..45].copy_from_slice(a.as_ref()); } None => { acc.data[12] = 0; for b in &mut acc.data[13..45] { *b = 0; } } }
+    svm.set_account(pd, acc).unwrap();
+}
+fn set_pause_ix_with(prog: &Address, who: &Address, flag: u8, pause: &Address, progdata: &Address, rent: u64) -> Instruction {
+    let mut d = vec![0u8; 16]; d[0] = 5; d[1] = flag; d[8..16].copy_from_slice(&rent.to_le_bytes());
+    Instruction { program_id: *prog, data: d, accounts: vec![
+        AccountMeta::new(*who, true), AccountMeta::new(*pause, false),
+        AccountMeta::new_readonly(*progdata, false), AccountMeta::new_readonly(SYS, false)] }
+}
+fn set_pause_ix(e: &Env, who: &Address, flag: u8) -> Instruction {
+    set_pause_ix_with(&e.prog, who, flag, &pause_of(&e.prog), &progdata_of(&e.prog), e.svm.minimum_balance_for_rent_exemption(48))
+}
+fn set_guardian_ix(e: &Env, who: &Address, guardian: &[u8; 32]) -> Instruction {
+    let mut d = vec![0u8; 48]; d[0] = 6; d[8..16].copy_from_slice(&e.svm.minimum_balance_for_rent_exemption(48).to_le_bytes()); d[16..48].copy_from_slice(guardian);
+    Instruction { program_id: e.prog, data: d, accounts: vec![
+        AccountMeta::new(*who, true), AccountMeta::new(pause_of(&e.prog), false),
+        AccountMeta::new_readonly(progdata_of(&e.prog), false), AccountMeta::new_readonly(SYS, false)] }
+}
+/// The pause flag as the account holds it; None when the account was not made yet.
+fn paused(e: &Env) -> Option<u8> { e.svm.get_account(&pause_of(&e.prog)).filter(|a| a.owner == e.prog && a.data.len() == 48).map(|a| a.data[8]) }
+
 fn vault_of(prog: &Address, sender: &Address, nonce: u32) -> (Address, u8) {
     Address::find_program_address(&[&nonce.to_le_bytes(), sender.as_ref()], prog)
 }
@@ -64,7 +99,8 @@ fn create_ix(e: &Env, sender: &Address, recip: &Address, nonce: u32, bump: u8, v
     d[24..32].copy_from_slice(&rent.to_le_bytes());
     Instruction { program_id: e.prog, data: d, accounts: vec![
         AccountMeta::new(*sender, true), AccountMeta::new(*vault, false),
-        AccountMeta::new_readonly(*recip, false), AccountMeta::new_readonly(SYS, false)] }
+        AccountMeta::new_readonly(*recip, false), AccountMeta::new_readonly(SYS, false),
+        AccountMeta::new_readonly(pause_of(&e.prog), false)] }
 }
 fn cancel_ix(e: &Env, sender: &Address, sender_signs: bool, vault: &Address) -> Instruction {
     Instruction { program_id: e.prog, data: vec![1], accounts: vec![
@@ -80,6 +116,8 @@ fn release_ix(e: &Env, vault: &Address, recip: &Address, sender: &Address) -> In
 }
 /// Must equal `minAmount` in program/ProtectedTransfer/Program.lean.
 const MIN_AMOUNT: u64 = 1_000_000;
+/// Must equal `maxAmount` in program/ProtectedTransfer/Program.lean.
+const MAX_AMOUNT: u64 = 5_000_000_000;
 fn bal(e: &Env, a: &Address) -> u64 { e.svm.get_account(a).map(|x| x.lamports).unwrap_or(0) }
 fn warp(e: &mut Env, secs: i64) { let mut c = e.svm.get_sysvar::<Clock>(); c.unix_timestamp += secs; e.svm.set_sysvar::<Clock>(&c); }
 
@@ -261,6 +299,102 @@ fn main() {
         check("cancel_at_other_program_id_rejected", res.as_ref().err().map_or(false, |m| m.contains("IncorrectProgramId")), format!("{:?}", res));
         let res = tx!(e, &s, release_ix(&e, &v, &r, &s));
         check("release_at_other_program_id_rejected", res.as_ref().err().map_or(false, |m| m.contains("IncorrectProgramId")), format!("{:?}", res));
+    }
+    // 8. the SOL ceiling: one lamport above it is refused with Custom(3); the ceiling itself is taken
+    {
+        let mut e = env();
+        let (s, r) = (Address::new_unique(), Address::new_unique());
+        fund(&mut e.svm, &s, 20 * SOL);
+        let (v, b) = vault_of(&e.prog, &s, 50);
+        let res = tx!(e, &s, create_ix(&e, &s, &r, 50, b, &v, MAX_AMOUNT + 1, 60));
+        check("create_above_ceiling_rejected", res.as_ref().err().map_or(false, |m| m.contains("Custom(3)")) && bal(&e, &v) == 0, format!("{:?}", res));
+        let res = tx!(e, &s, create_ix(&e, &s, &r, 50, b, &v, MAX_AMOUNT, 60));
+        check("create_at_ceiling", res.is_ok() && bal(&e, &v) == MAX_AMOUNT + e.svm.minimum_balance_for_rent_exemption(96), format!("{:?}", res));
+    }
+    // 9. the pause: only new creates stop; cancel, release and reclaim of vaults made before it go on
+    {
+        let mut e = env();
+        let (auth, x, r) = (Address::new_unique(), Address::new_unique(), Address::new_unique());
+        let (s1, s2, s3, s4) = (Address::new_unique(), Address::new_unique(), Address::new_unique(), Address::new_unique());
+        for a in [&auth, &x, &s1, &s2, &s3, &s4] { fund(&mut e.svm, a, 10 * SOL); }
+        set_upgrade_authority(&mut e.svm, &e.prog.clone(), Some(&auth));
+        let rent = e.svm.minimum_balance_for_rent_exemption(96);
+        // a create names the pause account of this program and no other
+        let (v0, b0) = vault_of(&e.prog, &s4, 60);
+        let mut wrong = create_ix(&e, &s4, &r, 60, b0, &v0, amount, 300);
+        wrong.accounts[4] = AccountMeta::new_readonly(Address::new_unique(), false);
+        let res = tx!(e, &s4, wrong);
+        check("create_with_other_pause_account_rejected", res.is_err() && bal(&e, &v0) == 0, format!("{:?}", res));
+        let mut short = create_ix(&e, &s4, &r, 60, b0, &v0, amount, 300);
+        short.accounts.pop();
+        let res = tx!(e, &s4, short);
+        check("create_without_pause_account_rejected", res.as_ref().err().map_or(false, |m| m.contains("NotEnoughAccountKeys")) && bal(&e, &v0) == 0, format!("{:?}", res));
+        // three vaults made before the pause
+        let (v1, b1) = vault_of(&e.prog, &s1, 61); tx!(e, &s1, create_ix(&e, &s1, &r, 61, b1, &v1, amount, 300)).unwrap();
+        let (v2, b2) = vault_of(&e.prog, &s2, 62); tx!(e, &s2, create_ix(&e, &s2, &r, 62, b2, &v2, amount, 300)).unwrap();
+        let (v3, b3) = vault_of(&e.prog, &s3, 63); tx!(e, &s3, create_ix(&e, &s3, &r, 63, b3, &v3, amount, 300)).unwrap();
+        check("pause_account_not_made_reads_as_not_paused", paused(&e).is_none(), format!("{:?}", paused(&e)));
+        // a stranger cannot pause, with the real program data or with one of its own making
+        let res = tx!(e, &x, set_pause_ix(&e, &x, 1));
+        check("pause_by_stranger_rejected", res.is_err() && paused(&e).is_none(), format!("{:?}", res));
+        let fake = Address::new_unique();
+        let mut fd = vec![0u8; 45]; fd[0] = 3; fd[12] = 1; fd[13..45].copy_from_slice(x.as_ref());
+        e.svm.set_account(fake, Account { lamports: SOL, data: fd, owner: loader(), executable: false, rent_epoch: 0 }).unwrap();
+        let res = tx!(e, &x, set_pause_ix_with(&e.prog, &x, 1, &pause_of(&e.prog), &fake, rent));
+        check("pause_with_other_program_data_rejected", res.is_err() && paused(&e).is_none(), format!("{:?}", res));
+        let res = tx!(e, &x, set_pause_ix_with(&e.prog, &x, 1, &Address::new_unique(), &progdata_of(&e.prog), rent));
+        check("pause_of_other_account_rejected", res.is_err(), format!("{:?}", res));
+        // a flag that is neither 0 nor 1 is refused even from the upgrade authority
+        let res = tx!(e, &auth, set_pause_ix(&e, &auth, 2));
+        check("pause_flag_two_rejected", res.is_err() && paused(&e).is_none(), format!("{:?}", res));
+        // the upgrade authority pauses: the account is made on this first use
+        let res = tx!(e, &auth, set_pause_ix(&e, &auth, 1));
+        check("pause_by_upgrade_authority", res.is_ok() && paused(&e) == Some(1), format!("{:?}", res));
+        let res = tx!(e, &s4, create_ix(&e, &s4, &r, 60, b0, &v0, amount, 300));
+        check("create_while_paused_rejected", res.as_ref().err().map_or(false, |m| m.contains("Custom(2)")) && bal(&e, &v0) == 0, format!("{:?}", res));
+        // every exit works while paused
+        let before = bal(&e, &s1);
+        let res = tx!(e, &s1, cancel_ix(&e, &s1, true, &v1));
+        check("cancel_while_paused", res.is_ok() && bal(&e, &s1) == before + amount + rent - 5000 && bal(&e, &v1) == 0, format!("{:?}", res));
+        warp(&mut e, 300);
+        let (rb, sb) = (bal(&e, &r), bal(&e, &s2));
+        let res = tx!(e, &x, release_ix(&e, &v2, &r, &s2));
+        check("release_while_paused", res.is_ok() && bal(&e, &r) == rb + amount && bal(&e, &s2) == sb + rent && bal(&e, &v2) == 0, format!("{:?}", res));
+        warp(&mut e, WEEK);
+        let before = bal(&e, &s3);
+        let res = tx!(e, &s3, reclaim_ix(&e, &s3, true, &v3));
+        check("reclaim_while_paused", res.is_ok() && bal(&e, &s3) == before + amount + rent - 5000 && bal(&e, &v3) == 0, format!("{:?}", res));
+        // a stranger cannot resume; the upgrade authority can, and creates go on
+        let res = tx!(e, &x, set_pause_ix(&e, &x, 0));
+        check("resume_by_stranger_rejected", res.is_err() && paused(&e) == Some(1), format!("{:?}", res));
+        let res = tx!(e, &auth, set_pause_ix(&e, &auth, 0));
+        check("resume_by_upgrade_authority", res.is_ok() && paused(&e) == Some(0), format!("{:?}", res));
+        let res = tx!(e, &s4, create_ix(&e, &s4, &r, 60, b0, &v0, amount, 300));
+        check("create_after_resume", res.is_ok() && bal(&e, &v0) == amount + rent, format!("{:?}", res));
+        // the guardian: named by the upgrade authority only; it can pause and cannot resume
+        let g = Address::new_unique(); fund(&mut e.svm, &g, SOL);
+        let res = tx!(e, &x, set_guardian_ix(&e, &x, &x.to_bytes()));
+        check("guardian_named_by_stranger_rejected", res.is_err(), format!("{:?}", res));
+        let res = tx!(e, &g, set_pause_ix(&e, &g, 1));
+        check("pause_by_key_not_yet_guardian_rejected", res.is_err() && paused(&e) == Some(0), format!("{:?}", res));
+        let res = tx!(e, &auth, set_guardian_ix(&e, &auth, &g.to_bytes()));
+        check("guardian_named_by_upgrade_authority", res.is_ok() && paused(&e) == Some(0), format!("{:?}", res));
+        let res = tx!(e, &g, set_pause_ix(&e, &g, 1));
+        check("pause_by_guardian", res.is_ok() && paused(&e) == Some(1), format!("{:?}", res));
+        let res = tx!(e, &g, set_pause_ix(&e, &g, 0));
+        check("resume_by_guardian_rejected", res.is_err() && paused(&e) == Some(1), format!("{:?}", res));
+        let res = tx!(e, &s4, cancel_ix(&e, &s4, true, &v0));
+        check("cancel_while_paused_by_guardian", res.is_ok() && bal(&e, &v0) == 0, format!("{:?}", res));
+        // the guardian is removed: it can no longer pause
+        tx!(e, &auth, set_pause_ix(&e, &auth, 0)).unwrap();
+        let res = tx!(e, &auth, set_guardian_ix(&e, &auth, &[0u8; 32]));
+        check("guardian_removed", res.is_ok(), format!("{:?}", res));
+        let res = tx!(e, &g, set_pause_ix(&e, &g, 1));
+        check("pause_by_removed_guardian_rejected", res.is_err() && paused(&e) == Some(0), format!("{:?}", res));
+        // a program with no upgrade authority: nobody resumes or pauses through that role
+        set_upgrade_authority(&mut e.svm, &e.prog.clone(), None);
+        let res = tx!(e, &auth, set_pause_ix(&e, &auth, 1));
+        check("pause_with_no_upgrade_authority_rejected", res.is_err() && paused(&e) == Some(0), format!("{:?}", res));
     }
     println!("\n{pass} passed, {fail} failed");
     if fail > 0 { std::process::exit(1) }

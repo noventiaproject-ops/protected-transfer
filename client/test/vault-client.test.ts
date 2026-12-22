@@ -12,10 +12,11 @@ import {
   setTransactionMessageFeePayer, setTransactionMessageLifetimeUsingBlockhash, type Address, type Instruction,
 } from "@solana/kit";
 import { Clock, FailedTransactionMetadata, LiteSVM } from "litesvm";
-import { RECLAIM_DELAY_SECONDS, SYSTEM_PROGRAM_ADDRESS } from "../src/sol/index.ts";
-import { TOKEN_2022_PROGRAM_ADDRESS, TOKEN_PROGRAM_ADDRESS, findAssociatedTokenAddress } from "../src/token/index.ts";
+import { MAX_AMOUNT_LAMPORTS, PAUSE_SIZE, RECLAIM_DELAY_SECONDS, SYSTEM_PROGRAM_ADDRESS, UPGRADEABLE_LOADER_ADDRESS, fetchPause, findPauseAddress, findProgramDataAddress, getSetGuardianInstruction, getSetPauseInstruction } from "../src/sol/index.ts";
+import { MINT_LIST_SIZE, TOKEN_2022_PROGRAM_ADDRESS, TOKEN_PROGRAM_ADDRESS, fetchMintList, findAssociatedTokenAddress, findMintListAddress, getSetMintCapInstruction } from "../src/token/index.ts";
 import { ALLOWED, DEVNET_PROGRAMS, VaultError, parseVaultError, solVault, tokenVault, vaultStage, type VaultOperation } from "../src/vault/index.ts";
 
+import { mintLister } from "./fixtures/mint-list.ts";
 const SOL_SO = new URL("../../program/build/protected_transfer.so", import.meta.url);
 const TOKEN_SO = new URL("../../program/build/protected_transfer_token.so", import.meta.url);
 const IDS = JSON.parse(readFileSync(new URL("../../config/devnet-program-ids.json", import.meta.url), "utf8")) as { solProgram: string; tokenProgram: string };
@@ -23,6 +24,8 @@ const testAddr = (b: number) => getAddressDecoder().decode(new Uint8Array(32).fi
 const SENDER = testAddr(0x11), RECIPIENT = testAddr(0x22), STRANGER = testAddr(0x33), MINT = testAddr(0x44), MINT22 = testAddr(0x46);
 const SOL = 1_000_000_000n, UNIT = 1_000_000n, T0 = 1_800_000_000n, FEE = 5000n;
 const enc = getAddressEncoder();
+/** Test set-up: puts a mint on the token program's list (fixtures/mint-list.ts). */
+const listMint = await mintLister(DEVNET_PROGRAMS.token);
 
 function setAcc(svm: LiteSVM, address: Address, owner: Address, data: Uint8Array) {
   svm.setAccount({ address, lamports: lamports(BigInt(svm.minimumBalanceForRentExemption(BigInt(data.length)))), data, programAddress: owner, executable: false, space: BigInt(data.length) });
@@ -33,6 +36,7 @@ function mkMint(svm: LiteSVM, mint: Address, owner: Address = TOKEN_PROGRAM_ADDR
   new DataView(d.buffer).setBigUint64(36, 1_000_000_000_000n, true);
   d[44] = 6; d[45] = 1;
   setAcc(svm, mint, owner, d);
+  if (owner === TOKEN_PROGRAM_ADDRESS) listMint(svm, mint);
 }
 function mkTokenAccount(svm: LiteSVM, at: Address, mint: Address, owner: Address, amount: bigint) {
   const d = new Uint8Array(165);
@@ -88,7 +92,7 @@ test("the default program ids are the declared devnet ids", () => {
 test("SOL vault: create returns the accounts by name; cancel returns everything to the sender", async () => {
   const svm = await env(), rpc = rpcOf(svm);
   const c = await solVault.create({ rpc, sender: SENDER, recipient: RECIPIENT, nonce: 1, amount: 2n * SOL, delaySeconds: 300n });
-  assert.deepEqual(c.accounts, { sender: SENDER, vault: c.vault, recipient: RECIPIENT, systemProgram: SYSTEM_PROGRAM_ADDRESS });
+  assert.deepEqual(c.accounts, { sender: SENDER, vault: c.vault, recipient: RECIPIENT, systemProgram: SYSTEM_PROGRAM_ADDRESS, pause: (await findPauseAddress({ programId: DEVNET_PROGRAMS.sol }))[0] });
   assert.deepEqual(c.instructions[0].accounts!.map((a) => a.address), Object.values(c.accounts), "the named accounts are in the order the program reads them");
   const before = bal(svm, SENDER);
   send(svm, SENDER, c.instructions);
@@ -238,4 +242,93 @@ test("stages: what can be done at each point of a vault's life", () => {
   assert.equal(vaultStage(v, 1000n + RECLAIM_DELAY_SECONDS - 1n), "releasable");
   assert.equal(vaultStage(v, 1000n + RECLAIM_DELAY_SECONDS), "reclaimable");
   assert.deepEqual(ALLOWED, { open: ["cancel"], releasable: ["release"], reclaimable: ["release", "reclaim"] });
+});
+
+test("pause: the compiled addresses, the ceiling, and a pause that stops creates and nothing else", async () => {
+  const svm = await env(), rpc = rpcOf(svm);
+  const AUTHORITY = STRANGER;
+  // the addresses the programs were compiled with
+  assert.equal((await findPauseAddress({ programId: DEVNET_PROGRAMS.sol }))[0], "D3hoHQZj1imnXNAZAodXZRuqy4UrdotZQNudebjrvCvw");
+  assert.equal((await findPauseAddress({ programId: DEVNET_PROGRAMS.token }))[0], "5SPkXXbKuuz7HqAKZv2j64Taboc8U35N96HawNcdzAD1");
+  assert.equal(await findProgramDataAddress({ programId: DEVNET_PROGRAMS.sol }), "7taBup4r4jXByyQDUs1sThsxozHhBitS2Bu6NMKSZrMP");
+  // the ceiling: refused by the client before anything is sent
+  await assert.rejects(() => solVault.create({ rpc, sender: SENDER, recipient: RECIPIENT, nonce: 9, amount: MAX_AMOUNT_LAMPORTS + 1n, delaySeconds: 300n }), RangeError);
+  assert.deepEqual([parseVaultError({ InstructionError: [0, { Custom: 2 }] })?.code, parseVaultError({ InstructionError: [0, { Custom: 3 }] })?.code], ["CreatesPaused", "AmountAboveMaximum"]);
+  // not made yet: not paused
+  assert.deepEqual(await fetchPause(rpc, DEVNET_PROGRAMS.sol), { paused: false, guardian: null });
+  const live = await solVault.create({ rpc, sender: SENDER, recipient: RECIPIENT, nonce: 1, amount: SOL, delaySeconds: 300n });
+  send(svm, SENDER, live.instructions);
+  // the upgrade authority, as the loader writes it in the program data account
+  const pd = new Uint8Array(45);
+  new DataView(pd.buffer).setUint32(0, 3, true);
+  pd[12] = 1; pd.set(enc.encode(AUTHORITY), 13);
+  setAcc(svm, await findProgramDataAddress({ programId: DEVNET_PROGRAMS.sol }), UPGRADEABLE_LOADER_ADDRESS, pd);
+  const rent = BigInt(svm.minimumBalanceForRentExemption(BigInt(PAUSE_SIZE)));
+  // a stranger cannot pause
+  const byStranger = await getSetPauseInstruction({ programId: DEVNET_PROGRAMS.sol, signer: SENDER, paused: true, rentLamports: rent });
+  assert.throws(() => send(svm, SENDER, [byStranger]), /MissingRequiredSignature/);
+  send(svm, AUTHORITY, [await getSetPauseInstruction({ programId: DEVNET_PROGRAMS.sol, signer: AUTHORITY, paused: true, rentLamports: rent })]);
+  assert.deepEqual(await fetchPause(rpc, DEVNET_PROGRAMS.sol), { paused: true, guardian: null });
+  const next = await solVault.create({ rpc, sender: SENDER, recipient: RECIPIENT, nonce: 2, amount: SOL, delaySeconds: 300n });
+  assert.equal(refused(svm, SENDER, next.instructions, "create").code, "CreatesPaused");
+  // the vault that exists is cancelled while paused
+  send(svm, SENDER, solVault.cancel({ sender: SENDER, vault: live.vault }).instructions);
+  // a guardian is named: it pauses, it does not resume
+  send(svm, AUTHORITY, [await getSetPauseInstruction({ programId: DEVNET_PROGRAMS.sol, signer: AUTHORITY, paused: false, rentLamports: rent })]);
+  send(svm, AUTHORITY, [await getSetGuardianInstruction({ programId: DEVNET_PROGRAMS.sol, authority: AUTHORITY, guardian: RECIPIENT, rentLamports: rent })]);
+  assert.deepEqual(await fetchPause(rpc, DEVNET_PROGRAMS.sol), { paused: false, guardian: RECIPIENT });
+  send(svm, RECIPIENT, [await getSetPauseInstruction({ programId: DEVNET_PROGRAMS.sol, signer: RECIPIENT, paused: true, rentLamports: rent })]);
+  const resume = await getSetPauseInstruction({ programId: DEVNET_PROGRAMS.sol, signer: RECIPIENT, paused: false, rentLamports: rent });
+  assert.throws(() => send(svm, RECIPIENT, [resume]), /MissingRequiredSignature/);
+  send(svm, AUTHORITY, [await getSetPauseInstruction({ programId: DEVNET_PROGRAMS.sol, signer: AUTHORITY, paused: false, rentLamports: rent })]);
+  send(svm, SENDER, next.instructions);
+});
+
+test("mint list: the compiled address, a create needs the mint listed and the amount inside its ceiling, and only the upgrade authority writes the list", async () => {
+  const svm = await env(), rpc = rpcOf(svm);
+  const AUTHORITY = STRANGER, P = DEVNET_PROGRAMS.token;
+  const NEW_MINT = testAddr(0x61);
+  // the address the token program was compiled with
+  const [list] = await findMintListAddress({ programId: P });
+  assert.equal(list, "Ut9suRbfF6wy8NfoQqcR1etifUeXd5K141hKbvg64Us");
+  assert.deepEqual([parseVaultError({ InstructionError: [1, { Custom: 100 }] })?.code, parseVaultError({ InstructionError: [1, { Custom: 3 }] })?.code], ["MintNotListed", "AmountAboveMaximum"]);
+  // a mint made without the list: the create is refused, nothing moves
+  const d = new Uint8Array(82);
+  d[0] = 1; d.set(enc.encode(testAddr(0x99)), 4); new DataView(d.buffer).setBigUint64(36, 1_000_000_000_000n, true); d[44] = 6; d[45] = 1;
+  setAcc(svm, NEW_MINT, TOKEN_PROGRAM_ADDRESS, d);
+  const senderTa = await findAssociatedTokenAddress({ owner: SENDER, mint: NEW_MINT });
+  mkTokenAccount(svm, senderTa, NEW_MINT, SENDER, 1000n * UNIT);
+  assert.equal((await fetchMintList(rpc, P)).some((m) => m.mint === NEW_MINT), false);
+  const first = await tokenVault.create({ rpc, sender: SENDER, recipient: RECIPIENT, mint: NEW_MINT, nonce: 1, amount: 5n * UNIT, delaySeconds: 300n });
+  assert.equal(first.accounts.mintList, list);
+  assert.equal(refused(svm, SENDER, first.instructions, "create").code, "MintNotListed");
+  // the upgrade authority, as the loader writes it in the program data account
+  const pd = new Uint8Array(45);
+  new DataView(pd.buffer).setUint32(0, 3, true);
+  pd[12] = 1; pd.set(enc.encode(AUTHORITY), 13);
+  setAcc(svm, await findProgramDataAddress({ programId: P }), UPGRADEABLE_LOADER_ADDRESS, pd);
+  const rent = BigInt(svm.minimumBalanceForRentExemption(BigInt(MINT_LIST_SIZE)));
+  const cap = 500n * UNIT;
+  // a stranger cannot list a mint; the guardian of the pause cannot either
+  const byStranger = await getSetMintCapInstruction({ programId: P, authority: SENDER, mint: NEW_MINT, cap, rentLamports: rent });
+  assert.throws(() => send(svm, SENDER, [byStranger]), /MissingRequiredSignature/);
+  send(svm, AUTHORITY, [await getSetGuardianInstruction({ programId: P, authority: AUTHORITY, guardian: RECIPIENT, rentLamports: BigInt(svm.minimumBalanceForRentExemption(BigInt(PAUSE_SIZE))) })]);
+  const byGuardian = await getSetMintCapInstruction({ programId: P, authority: RECIPIENT, mint: NEW_MINT, cap, rentLamports: rent });
+  assert.throws(() => send(svm, RECIPIENT, [byGuardian]), /MissingRequiredSignature/);
+  send(svm, AUTHORITY, [await getSetMintCapInstruction({ programId: P, authority: AUTHORITY, mint: NEW_MINT, cap, rentLamports: rent })]);
+  assert.deepEqual((await fetchMintList(rpc, P)).find((m) => m.mint === NEW_MINT), { mint: NEW_MINT, cap });
+  // above the ceiling: refused; at the ceiling: locked
+  const above = await tokenVault.create({ rpc, sender: SENDER, recipient: RECIPIENT, mint: NEW_MINT, nonce: 2, amount: cap + 1n, delaySeconds: 300n });
+  assert.equal(refused(svm, SENDER, above.instructions, "create").code, "AmountAboveMaximum");
+  const at = await tokenVault.create({ rpc, sender: SENDER, recipient: RECIPIENT, mint: NEW_MINT, nonce: 3, amount: cap, delaySeconds: 300n });
+  send(svm, SENDER, at.instructions);
+  // the mint leaves the list: no new vault, and the one that exists is cancelled as before
+  send(svm, AUTHORITY, [await getSetMintCapInstruction({ programId: P, authority: AUTHORITY, mint: NEW_MINT, cap: 0n, rentLamports: rent })]);
+  assert.equal((await fetchMintList(rpc, P)).some((m) => m.mint === NEW_MINT), false);
+  const after = await tokenVault.create({ rpc, sender: SENDER, recipient: RECIPIENT, mint: NEW_MINT, nonce: 4, amount: UNIT, delaySeconds: 300n });
+  assert.equal(refused(svm, SENDER, after.instructions, "create").code, "MintNotListed");
+  const stored = await tokenVault.fetch(rpc, at.state);
+  assert.ok(stored);
+  send(svm, SENDER, (await tokenVault.cancel({ sender: SENDER, state: at.state, stored })).instructions);
+  assert.equal(await tokenVault.fetch(rpc, at.state), null);
 });

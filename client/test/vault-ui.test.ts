@@ -22,6 +22,7 @@ import {
   listVaultsByRecipient, listVaultsBySender, liveVaultState, parseVaultError, previewCreateCost, solVault, tokenVault, type RpcTransaction, type VaultListRpc, type VaultStatusRpc,
 } from "../src/vault/index.ts";
 
+import { mintLister } from "./fixtures/mint-list.ts";
 const SOL_SO = new URL("../../program/build/protected_transfer.so", import.meta.url);
 const TOKEN_SO = new URL("../../program/build/protected_transfer_token.so", import.meta.url);
 const IDS = JSON.parse(readFileSync(new URL("../../config/devnet-program-ids.json", import.meta.url), "utf8")) as { solProgram: string; tokenProgram: string };
@@ -29,6 +30,8 @@ const testAddr = (b: number) => getAddressDecoder().decode(new Uint8Array(32).fi
 const SENDER = testAddr(0x11), RECIPIENT = testAddr(0x22), STRANGER = testAddr(0x33), MINT = testAddr(0x44), MINT22 = testAddr(0x46);
 const SOL = 1_000_000_000n, UNIT = 1_000_000n, T0 = 1_800_000_000n, FEE = 5000n;
 const enc = getAddressEncoder();
+/** Test set-up: puts a mint on the token program's list (fixtures/mint-list.ts). */
+const listMint = await mintLister(DEVNET_PROGRAMS.token);
 
 function setAcc(svm: LiteSVM, address: Address, owner: Address, data: Uint8Array) {
   svm.setAccount({ address, lamports: lamports(BigInt(svm.minimumBalanceForRentExemption(BigInt(data.length)))), data, programAddress: owner, executable: false, space: BigInt(data.length) });
@@ -39,6 +42,7 @@ function mkMint(svm: LiteSVM, mint: Address, owner: Address = TOKEN_PROGRAM_ADDR
   new DataView(d.buffer).setBigUint64(36, 1_000_000_000_000n, true);
   d[44] = 6; d[45] = 1;
   setAcc(svm, mint, owner, d);
+  if (owner === TOKEN_PROGRAM_ADDRESS) listMint(svm, mint);
 }
 function mkTokenAccount(svm: LiteSVM, at: Address, mint: Address, owner: Address, amount: bigint) {
   const d = new Uint8Array(165);
@@ -302,7 +306,7 @@ test("error texts: the RPC shapes are read, other failures give null, and every 
   assert.equal(explainVaultError({ InstructionError: [0, { Custom: 6001 }] }), null, "a code of some other program");
   const all = [...allVaultErrorTexts(), ...Object.values(VAULT_ERROR_TEXT_BY_OPERATION).flatMap((m) => Object.entries(m!).map(([code, e]) => ({ code, ...e! })))];
   assert.equal(allVaultErrorTexts().length, Object.keys(VAULT_ERROR_TEXT).length);
-  assert.equal(Object.keys(VAULT_ERROR_TEXT).length, 17);
+  assert.equal(Object.keys(VAULT_ERROR_TEXT).length, 21);
   for (const t of all) {
     for (const s of [t.title, t.message, t.nextStep]) {
       assert.ok(s.length > 0 && !/[!—–]|\b(never|safe|scam|secure)\b/i.test(s), `${t.code}: "${s}"`);

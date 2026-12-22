@@ -1,5 +1,5 @@
 /**
- * A test token of your own, for devnet or a test validator on your machine: a classic SPL Token mint with
+ * A test token of your own, for a test validator on your machine: a classic SPL Token mint with
  * 6 decimals whose mint authority is your wallet, and tokens in your wallet's associated token account.
  *
  * The mint's address is derived from your wallet and a seed text (System Program, create account with seed), so

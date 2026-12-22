@@ -95,7 +95,9 @@ export function checkCreate(tx: ParsedTransaction, want: {
       if (u64(c.data, 8) !== want.amount) problems.push(`the amount is ${u64(c.data, 8)}, asked ${want.amount}`);
       if (u64(c.data, 16) !== want.timerSeconds) problems.push(`the timer is ${u64(c.data, 16)} s, asked ${want.timerSeconds} s`);
     }
-    const expected = want.mint === null ? 4 : 8;
+    // The last accounts are the pause account of the vault program and, for a token, its mint list. The program
+    // itself refuses any other address there, so a wrong one fails the create and moves nothing.
+    const expected = want.mint === null ? 5 : 10;
     if (c.accounts.length !== expected) problems.push(`the create names ${c.accounts.length} accounts, expected ${expected}`);
     if (c.accounts[0] !== want.payer) problems.push("the sender of the vault is not the payer");
     if (c.accounts[1] !== want.vault) problems.push("the vault address differs from the one in the answer");

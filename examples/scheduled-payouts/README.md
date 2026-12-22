@@ -124,23 +124,29 @@ Pause and revoke are rules of this process and its ledger file. They are not enf
 
 `actor` is `agent` or `owner`. For the agent `action` is a ledger status (`started`, `paid`, `in_vault`, `released`, `settled_elsewhere`, `blocked`, `over_payout_limit`, `check_failed`, `failed`, `invalid`). For the owner it is `pause`, `resume`, `revoke`, `sweep`, `cancel` or `retry`. `at` is cluster time in unix seconds, `amount` is in token units.
 
-## Devnet test runs: pricing the amount for the check
+## Devnet test runs: devnet USDC and pricing the amount for the check
 
-A devnet test token has no price, so a check that looks at the size of a payment cannot value it. For test runs the config has an option:
+The token vault program on devnet takes listed mints only, as on mainnet, and devnet USDC (`4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU`) is on its list. The example config names it. Test USDC for the agent's wallet comes from Circle's faucet, https://faucet.circle.com: choose Solana Devnet and paste the wallet's address. One vault of a listed mint has a ceiling; `fetchMintList` of the client reads the list and the ceilings.
+
+The check reads mainnet, where the devnet USDC mint does not exist, so a check that looks at the size of a payment cannot value it. For test runs the config has an option:
 
 ```json
 "noventia": { "priceAs": { "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", "decimals": 6 } }
 ```
 
-With it the amount is priced as USDC for the check and paid in a devnet test token: the check request names the given mint with the same amount in token units, and the payment uses the configured `mint`. Every decision log line of such a payment carries `checkPricing` with the note "amount priced as USDC for the check, paid in a devnet test token". Leave the option out when the paid token is one the check can value.
+With it the amount is priced as USDC for the check and paid in devnet USDC: the check request names the given mint with the same amount in token units, and the payment uses the configured `mint`. Every decision log line of such a payment carries `checkPricing` with the note "amount priced as USDC for the check, paid in a devnet test token". Leave the option out when the paid token is one the check can value.
 
-`scripts/devnet-run.ts` is one scripted devnet run that uses this option: a small payout (allow, paid directly), a 1,000 token payout to a young recipient (review, into the vault, then cancelled) and a payout above the limit (refused by the agent). Its default mode is a dry run that reads no key file and no API key and sends nothing. Start it with `AGENT=<agent address> node scripts/devnet-run.ts`.
+A second option is a rule of the owner: `"vaultFromAmount": "5"` sends every payout of 5 tokens or more through the vault with its cancel window when the checks say allow. It only raises a decision: a block stays a block.
 
-The run needs 1,005 tokens of the test mint in the agent's wallet. The default mint is the devnet test mint of 7 December 2026, and only its mint authority can mint it. For any other wallet the script stops before sending anything and says what is missing. Make a test mint of your own with `KEYPAIR_PATH=<agent wallet file> node ../demo-agent/scripts/make-test-mint.ts` and pass its address as `RUN_MINT`. The script then creates the agent's token account when it is missing and mints what the run needs.
+`scripts/devnet-run.ts` is one scripted devnet run that uses both options: a payout of 1 USDC (allow, paid directly), a payout of 5 USDC (allow, raised to review by the owner's rule, into the vault, then cancelled) and a payout of 20 USDC above the limit (refused by the agent). Its default mode is a dry run that reads no key file and no API key and sends nothing. Start it with `AGENT=<agent address> node scripts/devnet-run.ts`.
 
-With no API key and no devnet SOL, the same script runs on a test validator on your machine with `--send --mock-check`: the repository README, "Run it on your machine". In that mode the verdicts are made up on your machine (under 1,000 tokens allow, from 1,000 review) and every line says so.
+The run needs 6 devnet USDC in the agent's wallet. With less, the script stops before sending anything and names the faucet. It also reads the program's mint list first and stops when the mint is not on it.
+
+With no API key and no devnet SOL, the same script runs on a test validator on your machine with `--send --mock-check` and a test mint of your own as `RUN_MINT`: the repository README, "Run it on your machine". `../demo-agent/scripts/make-test-mint.ts` makes that mint and lists it in the program of your validator. In that mode every verdict is an allow made up on your machine and every line says so.
 
 ## Live devnet run, 13 December 2026
+
+This run is from before the mint list. It paid in a test token of that time and locked 1,000 tokens, which the list of today would refuse: the script now pays in devnet USDC with the amounts above.
 
 `scripts/devnet-run.ts --send` ran once on devnet with the live recipient check of the staging API. One wallet was the agent and held the test tokens. Amount priced as USDC for the check, paid in a devnet test token.
 

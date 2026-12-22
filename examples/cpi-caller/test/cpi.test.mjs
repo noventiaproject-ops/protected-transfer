@@ -27,6 +27,8 @@ const T0 = 1_800_000_000n;
 const WEEK = 604_800n;
 const u32 = (n) => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, n, true); return b; };
 const TAG = new TextEncoder().encode('ESCR');
+// the vault program's pause account: PDA(["PAUS", program id]); every create names it
+const PAUSE = 'D3hoHQZj1imnXNAZAodXZRuqy4UrdotZQNudebjrvCvw';
 
 function env() {
   const svm = new LiteSVM().withSigverify(false);
@@ -60,7 +62,8 @@ async function createViaCpi(authority, nonce, o = {}) {
   return { escrow, vault, ix: { programAddress: CALLER, data: d, accounts: [
     { address: authority, role: o.authoritySigns === false ? AccountRole.READONLY : AccountRole.READONLY_SIGNER },
     { address: escrow, role: AccountRole.WRITABLE }, { address: vault, role: AccountRole.WRITABLE }, { address: RECIPIENT, role: AccountRole.READONLY },
-    { address: SYSTEM, role: AccountRole.READONLY }, { address: o.vaultProgram ?? VAULT, role: AccountRole.READONLY }] } };
+    { address: SYSTEM, role: AccountRole.READONLY }, { address: o.vaultProgram ?? VAULT, role: AccountRole.READONLY },
+    { address: PAUSE, role: AccountRole.READONLY }] } };
 }
 async function settleViaCpi(op, authority, vault, o = {}) {
   const [escrow, escrowBump] = await escrowOf(o.escrowOf ?? authority);

@@ -22,6 +22,7 @@ import {
   getTokenCreateInstruction, getTokenReclaimInstruction, getTokenReleaseInstruction, getTokenStateRent,
 } from "../src/token/index.ts";
 
+import { mintLister } from "./fixtures/mint-list.ts";
 const SO = new URL("../../program/build/protected_transfer_token.so", import.meta.url);
 /** Earlier token builds for the tests that compare with them (see token-delegated.test.ts and client/README.md): 5 December 2026 and 12 December 2026. */
 const DEPLOYED_SO = process.env.DEPLOYED_TOKEN_SO ?? new URL("../../program/build/deployed/protected_transfer_token.so", import.meta.url);
@@ -52,6 +53,8 @@ const WINDOW = 300n;
 const DEFAULT_COMPUTE_LIMIT = 200_000n;
 
 const enc = getAddressEncoder();
+/** Test set-up: puts a mint on the token program's list (fixtures/mint-list.ts). */
+const listMint = await mintLister(PROGRAM);
 const dec = getAddressDecoder();
 function setAcc(svm: LiteSVM, address: Address, owner: Address, data: Uint8Array, extraLamports = 0n) {
   svm.setAccount({ address, lamports: lamports(BigInt(svm.minimumBalanceForRentExemption(BigInt(data.length))) + extraLamports), data, programAddress: owner, executable: false, space: BigInt(data.length) });
@@ -149,6 +152,7 @@ async function env(o: { freeze?: boolean; so?: URL | string } = {}) {
   svm.setClock(new Clock(c.slot, c.epochStartTimestamp, c.epoch, c.leaderScheduleEpoch, T0));
   for (const a of [OWNER, RECIPIENT, STRANGER, AGENT, OTHER_AGENT, FREEZER]) fund(svm, a, 10n * SOL);
   setAcc(svm, MINT, TOKEN_PROGRAM_ADDRESS, mintData(o.freeze ?? false));
+  listMint(svm, MINT);
   recipientTa = await findAssociatedTokenAddress({ owner: RECIPIENT, mint: MINT });
   mkTokenAccount(svm, PAYOUT_TA, MINT, OWNER, START);
   mkTokenAccount(svm, AGENT_TA, MINT, AGENT, 0n);

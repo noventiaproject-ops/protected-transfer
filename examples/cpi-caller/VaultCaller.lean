@@ -11,7 +11,8 @@
 
     op 0 Create   data: [0, escrowBump, 6 bytes padding, then the 32 bytes of the vault's `create`
                   data: 0, nonce u32 LE, vaultBump, 2 bytes padding, amount u64, delay u64, rent u64]
-                  accounts: authority (S), escrow (W), vault (W), recipient, System Program, vault program
+                  accounts: authority (S), escrow (W), vault (W), recipient, System Program, vault program,
+                  the vault program's pause account
     op 1 Cancel   data: [1, escrowBump]
                   accounts: authority (S), escrow (W), vault (W), vault program
     op 3 Reclaim  data: [3, escrowBump]; the same accounts as Cancel
@@ -73,6 +74,8 @@ abbrev opReclaim : UInt8 := 3
   let recip ← AccountView.nextCursor vault
   let sysProg ← AccountView.nextCursor recip
   let vaultProg ← AccountView.nextCursor sysProg
+  let pause ← AccountView.nextCursor vaultProg
+  AccountView.requireNonDup pause
   AccountView.requireNonDup authority
   AccountView.requireNonDup escrow
   AccountView.requireNonDup vault
@@ -84,22 +87,24 @@ abbrev opReclaim : UInt8 := 3
   let bump ← loadU8 ixPtr 1
   -- the inner data must be a `create`
   SolanaM.require ((← loadU8 ixPtr 8) == opCreate) Err.invalidInstructionData
-  -- 40 instruction + 64 metas + 224 account infos + 72 seeds = 400 bytes
-  let buf ← stackAlloc 400
+  -- 40 instruction + 80 metas + 280 account infos + 72 seeds = 472 bytes
+  let buf ← stackAlloc 472
   let metas := buf + 40
-  let infos := buf + 104
-  let sbuf  := buf + 328
+  let infos := buf + 120
+  let sbuf  := buf + 400
   writeMeta metas        escrow  1 1
   writeMeta (metas + 16) vault   1 0
   writeMeta (metas + 32) recip   0 0
   writeMeta (metas + 48) sysProg 0 0
+  writeMeta (metas + 64) pause   0 0
   writeAccountInfo infos         escrow
   writeAccountInfo (infos + 56)  vault
   writeAccountInfo (infos + 112) recip
   writeAccountInfo (infos + 168) sysProg
-  writeInstruction buf (AccountView.keyPtr vaultProg) metas 4 (ixPtr + 8) 32
+  writeAccountInfo (infos + 224) pause
+  writeInstruction buf (AccountView.keyPtr vaultProg) metas 5 (ixPtr + 8) 32
   let signers ← writeEscrowSigner sbuf (AccountView.keyPtr authority) bump
-  let rc ← sysInvokeSignedC buf infos 4 signers 1
+  let rc ← sysInvokeSignedC buf infos 5 signers 1
   SolanaM.require (rc == 0) rc
 
 /-- Cancel (op 1) or reclaim (op 3) a vault whose sender is the escrow. The vault decides the timing. -/
@@ -135,7 +140,7 @@ def entrypoint (input : Ptr) : SolanaM Unit := do
   SolanaM.require (ix.len >= 2) Err.invalidInstructionData
   let op ← loadU8 ix.ptr 0
   if op == opCreate then
-    SolanaM.require (n >= 6) Err.notEnoughAccountKeys
+    SolanaM.require (n >= 7) Err.notEnoughAccountKeys
     createViaCpi a0 ix.ptr ix.len
   else if op == opCancel || op == opReclaim then
     SolanaM.require (n >= 4) Err.notEnoughAccountKeys

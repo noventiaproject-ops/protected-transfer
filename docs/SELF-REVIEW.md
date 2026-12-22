@@ -23,7 +23,7 @@ Test runs for this document (local, offline, 2026-12-02, the unchanged `.so` fil
 
 ## 1. The map: every way funds can leave a vault
 
-The code has no fee, no admin instruction, no owner field, no upgrade logic and no instruction other than the four operations. A vault's funds can leave only through the paths below. Anything else is a bug to report, or sits outside the code (section 5, items 1 and 2).
+The code has no fee, no owner field, no upgrade logic and no instruction that moves funds other than the four operations (and the create by a delegate in the token program). Two more instructions write the pause account, and one more in the token program writes the list of mints with their ceilings. Only the creates read these two accounts: they can stop a new vault and cannot touch one that exists. A vault's funds can leave only through the paths below. Anything else is a bug to report, or sits outside the code (section 5, items 1 and 2).
 
 ### 1.1 SOL vault (`protected_transfer.so`, `98nkVrG2a1agCdsSVQxGjJDZsn5kVrjU7paHbUrkpR5D`)
 

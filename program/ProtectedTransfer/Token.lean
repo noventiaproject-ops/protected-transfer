@@ -15,13 +15,16 @@
 
     op 0 Create  {nonce:u32, bump:u8, amount:u64, delay:u64, rent:u64}
          accounts: sender (S,W), state (W), recipient, mint, senderToken (W), vaultToken (W),
-                   system program, token program
+                   system program, token program, pause account, mint list
+         new creates paused (ProtectedTransfer/Pause.lean): Custom(2)
+         mint not on the list (ProtectedTransfer/Mints.lean): Custom(100); amount above the mint's
+         ceiling: Custom(3)
          state = PDA([nonce_le4, sender, bump]); vaultToken must be an initialized token account of
          `mint`, owned by `state`, empty, no delegate, no close authority (client creates it first,
          e.g. as the ATA of `state`).
     op 4 CreateDelegated  same data as op 0
          accounts: authority (S,W), owner, state (W), recipient, mint, ownerToken (W), vaultToken (W),
-                   system program, token program
+                   system program, token program, pause account, mint list
          The authority is an SPL delegate on `ownerToken` (a token account of `mint` held by `owner`).
          It signs, pays the state rent and authorises the token transfer; the token program checks
          the delegation and its remaining amount. The state records `owner` as the sender and
@@ -32,6 +35,11 @@
     op 2 Release accounts: state (W), mint, vaultToken (W), recipientToken (W), sender (W), token program
     op 3 Reclaim same accounts as Cancel; only the sender, only once releaseAt + 7 days has passed
          (e.g. the recipient's token account is frozen so release keeps failing)
+    op 5 SetPause, op 6 SetGuardian: the pause for new creates (ProtectedTransfer/Pause.lean).
+         Cancel, release and reclaim do not read it.
+    op 7 SetMintCap: the upgrade authority lists a mint with a ceiling for one create, in the mint's
+         base units, or removes it (ProtectedTransfer/Mints.lean). Cancel, release and reclaim do
+         not read the list.
   Declared id: the entrypoint first requires the runtime program id to equal the devnet id in
   ProtectedTransfer/DeclaredId.lean (`checkTokenProgramId`), else IncorrectProgramId.
   Every account slot must be a non-duplicate entry: no instruction has a legitimate alias.
@@ -40,6 +48,7 @@
 -/
 import LeanSVM
 import ProtectedTransfer.Program
+import ProtectedTransfer.Mints
 
 open LeanSVM
 open LeanSVM.CPI
@@ -113,6 +122,8 @@ abbrev taCloseTag : UInt64 := 129
   let vaultTa ← AccountView.nextCursor senderTa
   let sysProg ← AccountView.nextCursor vaultTa
   let tokProg ← AccountView.nextCursor sysProg
+  let pause ← AccountView.nextCursor tokProg
+  let mints ← AccountView.nextCursor pause
   AccountView.requireNonDup authority
   AccountView.requireNonDup owner
   AccountView.requireNonDup st
@@ -122,6 +133,10 @@ abbrev taCloseTag : UInt64 := 129
   AccountView.requireNonDup vaultTa
   AccountView.requireNonDup sysProg
   AccountView.requireNonDup tokProg
+  -- new creates only: no other instruction takes the pause account
+  ProtectedTransfer.Pause.requireNotPaused pause progId true
+  -- the pause account's own seeds are ["PAUS", program id, bump]: no vault may be seeded by the program id
+  SolanaM.require (!(← pubkeyEq (AccountView.keyPtr owner) progId)) Err.invalidArgument
   SolanaM.require (← AccountView.isSigner authority) Err.missingRequiredSignature
   SolanaM.require (← AccountView.isWritable authority) Err.invalidAccountData
   SolanaM.require (← AccountView.isWritable st) Err.invalidAccountData
@@ -146,6 +161,8 @@ abbrev taCloseTag : UInt64 := 129
   let rent ← loadU64 ixPtr 24
   SolanaM.require (amount > 0) Err.invalidArgument
   SolanaM.require (delay > 0 && delay <= maxDelay) Err.invalidArgument
+  -- new creates only: the mint is on the list and the amount is inside its ceiling
+  ProtectedTransfer.Mints.requireListed mints mint progId amount
   let now ← readUnixTime
   let releaseAt ← checkedAdd64 now delay
   systemTransfer sysProg authority st rent
@@ -297,7 +314,7 @@ def entrypoint (input : Ptr) : SolanaM Unit := do
   SolanaM.require (ix.len >= 1) Err.invalidInstructionData
   let op ← loadU8 ix.ptr 0
   if op == opCreate then
-    SolanaM.require (n >= 8) Err.notEnoughAccountKeys
+    SolanaM.require (n >= 10) Err.notEnoughAccountKeys
     create a0 progId ix.ptr ix.len
   else if op == opCancel then
     SolanaM.require (n >= 6) Err.notEnoughAccountKeys
@@ -309,8 +326,17 @@ def entrypoint (input : Ptr) : SolanaM Unit := do
     SolanaM.require (n >= 6) Err.notEnoughAccountKeys
     cancel a0 progId opReclaim
   else if op == opCreateDelegated then
-    SolanaM.require (n >= 9) Err.notEnoughAccountKeys
+    SolanaM.require (n >= 11) Err.notEnoughAccountKeys
     createDelegated a0 progId ix.ptr ix.len
+  else if op == ProtectedTransfer.Pause.opSetPause then
+    SolanaM.require (n >= 4) Err.notEnoughAccountKeys
+    ProtectedTransfer.Pause.setPause a0 progId ix.ptr ix.len true
+  else if op == ProtectedTransfer.Pause.opSetGuardian then
+    SolanaM.require (n >= 4) Err.notEnoughAccountKeys
+    ProtectedTransfer.Pause.setGuardian a0 progId ix.ptr ix.len true
+  else if op == ProtectedTransfer.Mints.opSetMintCap then
+    SolanaM.require (n >= 4) Err.notEnoughAccountKeys
+    ProtectedTransfer.Mints.setMintCap a0 progId ix.ptr ix.len
   else
     SolanaM.fail Err.invalidInstructionData
 

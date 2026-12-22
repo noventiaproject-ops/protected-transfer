@@ -95,7 +95,7 @@ examples/demo-agent/
   src/log.ts          JSON lines + readable lines, redacted
   src/cli.ts          command line
   src/test-mint.ts    instructions for a test token of your own (no second key: the mint address comes from a seed)
-  scripts/make-test-mint.ts   makes that token on devnet or on a local test validator
+  scripts/make-test-mint.ts   makes that token on a local test validator and lists it in the token vault program there
   scripts/local-signer.ts     a signer module that reads the keypair file you name in KEYPAIR_PATH
   scripts/sol-full-cycle.ts   a SOL vault from start to end: create, wait for the timer, release, with the balances
   scripts/delegate-create.ts  create by a delegate (op 4) on a local test validator: approve, create, cancel by the owner
@@ -122,6 +122,7 @@ It imports the token vault builders from `../../client/src/token` and the lookal
 | `mint` | — | Classic SPL Token mint. Devnet USDC is `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU` per Circle's [USDC contract addresses](https://developers.circle.com/stablecoins/usdc-contract-addresses) (Solana Devnet, 6 decimals; test USDC from https://faucet.circle.com). Token-2022 mints are refused. |
 | `programId` | — | The `protected_transfer_token` program the agent sends to. The example config names the devnet deployment, `8F9a5e1k4VsgUtiT43ZbdrvrRL3Rb8ptumqmqE2aomVo` (`config/devnet-program-ids.json`); a test validator on your machine loads the same program at the same id. For a deployment of your own, put its id here. |
 | `reviewTimerSeconds` | 60 | Vault timer for `review` (30..86400; the program allows 1..86,400 s). `reviewTimerMinutes` is still accepted as minutes × 60 when this field is omitted. |
+| `vaultFromAmount` | none | A rule of your own, in token units: a payment of this amount or more goes through the vault when the checks say allow. It only raises a decision. |
 | `noventia.baseUrl`, `noventia.timeoutMs` | documented base, 10000 | |
 | `policy.onCheckFailure` | `"skip"` | `"skip"` or `"review"`. |
 | `policy.lookalike.high` / `.medium` / `.onFailure` | `oneStep` / `toReview` / `toReview` | `none`, `toReview`, `oneStep`, `block`. |
@@ -174,13 +175,15 @@ about a recipient. The lookalike check on the agent's own history still runs for
 The first of the two commands runs with the example config as it is: `config.example.json` names a devnet
 mint and one made-up devnet recipient, and a dry run sends nothing, so the wallet in `--from` needs no tokens of
 that mint and no devnet SOL. The run then starts with a note that the agent holds none of the mint and goes on to
-the plan. A run that pays needs the tokens: the agent's wallet must hold the mint named in `mint`. For a mint
-of your own, run `scripts/make-test-mint.ts` and put the address it prints in `mint`.
+the plan. A run that pays needs the tokens: the agent's wallet must hold the mint named in `mint`. The token
+vault program on devnet takes listed mints only, and devnet USDC is on its list. Get test USDC for the agent's
+wallet at Circle's faucet, https://faucet.circle.com (choose Solana Devnet and paste the wallet's address).
 
 With no devnet SOL, run the agent on a test validator on your machine: the repository README, "Run it on your
 machine". Set `rpcUrl` to `http://127.0.0.1:8899`, `programId` to `8F9a5e1k4VsgUtiT43ZbdrvrRL3Rb8ptumqmqE2aomVo`
 and `mint` to a test mint of your own. `scripts/make-test-mint.ts` makes one (6 decimals, your wallet is the mint
-authority) and `scripts/local-signer.ts` is a signer module that reads the keypair file you name in `KEYPAIR_PATH`.
+authority) and lists it in the token vault program of your validator, which works when the validator was started
+with your wallet as the upgrade authority, as that README block shows. `scripts/local-signer.ts` is a signer module that reads the keypair file you name in `KEYPAIR_PATH`.
 
 ### Later: settle a vault the agent created
 
@@ -228,6 +231,7 @@ offline for the lookalike check, and the global `fetch` replaced so any real net
 - CLI refuses without a signer, without `NOVENTIA_API_KEY`, with a mainnet URL, with a program id that is not an address
 - mock check: review goes to the vault, allow is paid directly, block sends nothing, every line carries the mock label; the CLI needs no key with `--mock-check`
 - a test mint of your own: made from the wallet and a seed, minted by the wallet, used by the agent
+- the owner's own rule: an allow of `vaultFromAmount` or more goes through the vault, a smaller one is paid directly, a block stays
 - the cluster check: devnet from any URL, a test validator on a localhost URL, mainnet and testnet refused
 - **the key never appears**: a distinctive fake key is used everywhere, the mocked server echoes it in a 503
   body and a network error; the last test scans every JSON and readable line written by all tests and fails

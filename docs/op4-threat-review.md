@@ -5,8 +5,8 @@ Written on 14 December 2026, before the upgrade of the token program on devnet t
 An internal review by the authors. No third party has reviewed op 4.
 
 Update of 15 December 2026: the finding below is closed in the token build of that day (sha256
-`335c22951ca6fa1aaf32b976fda75c79321787e57b88bc0c14dd0dfa55c21f58`). The review was published together with that build. Devnet runs it since the upgrade of 16 December 2026
-(slot 533687094); a create with a rent argument of 0, simulated there that day, was refused.
+`335c22951ca6fa1aaf32b976fda75c79321787e57b88bc0c14dd0dfa55c21f58`). The review was published together with that build. Devnet ran it from the upgrade of 16 December 2026
+(slot 533687094) until the upgrade of 22 December 2026; a create with a rent argument of 0, simulated there that day, was refused.
 The rows and the tests below are as they stand for that build; T9 and T10 were rewritten, T11 was added.
 
 Every row names the test that covers it. "T1" to "T11" are in `client/test/token-delegated-threats.test.ts`

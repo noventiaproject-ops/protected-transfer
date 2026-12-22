@@ -35,6 +35,8 @@ export interface AgentConfig {
   reviewTimerMinutes?: number;
   noventia?: { baseUrl?: string; timeoutMs?: number };
   policy?: Partial<Omit<PolicyConfig, "lookalike">> & { lookalike?: Partial<PolicyConfig["lookalike"]> };
+  /** A rule of the owner, in token units: a payment of this amount or more goes through the vault when the checks say allow. */
+  vaultFromAmount?: string;
   lookalikeMaxSignatures?: number;
   createRecipientAta?: boolean;
   logFile?: string;
@@ -112,7 +114,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<numb
       lookalike: { ...DEFAULT_POLICY.lookalike, ...(p.cfg.policy?.lookalike ?? {}) },
     };
     const agent = new DemoAgent({
-      chain, payer, programId: p.cfg.programId as Address, mint: p.cfg.mint as Address, log: log2, policy,
+      chain, payer, programId: p.cfg.programId as Address, mint: p.cfg.mint as Address, log: log2, policy, vaultFromAmount: p.cfg.vaultFromAmount,
       noventia: p.mockCheck
         ? new MockNoventiaClient(p.mockDecision)
         : p.cmd === "pay"

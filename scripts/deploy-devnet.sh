@@ -172,6 +172,7 @@ done
 
 # 1. The three locked ids agree everywhere (config, DeclaredId.lean, this script)
 python3 "$ROOT/scripts/check-program-ids.py" >/dev/null || die "program ids disagree (run python3 scripts/check-program-ids.py)"
+python3 "$ROOT/scripts/gen-pause-ids.py" --cluster devnet --check "$ROOT/program/ProtectedTransfer/PauseIds.lean" >/dev/null || die "PauseIds.lean does not match the program ids (run python3 scripts/gen-pause-ids.py)"
 echo "[1/8] program ids agree (config/devnet-program-ids.json, DeclaredId.lean, this script)"
 
 # 2. solana CLI: Agave, at least MIN_AGAVE_CLI (local only, before any network call)

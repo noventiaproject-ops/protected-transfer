@@ -63,6 +63,11 @@ export interface AgentOptions {
   reviewTimerSeconds?: number;
   /** Still accepted: minutes, converted as minutes × 60. Do not set both fields. */
   reviewTimerMinutes?: number;
+  /**
+   * A rule of the owner, in token units: a payment of this amount or more goes through the vault when the checks
+   * say allow. It only raises a decision. Left out: no such rule.
+   */
+  vaultFromAmount?: string;
   vaults?: VaultStore;
   /** Create the recipient's ATA (idempotent, the agent pays rent) when paying directly or releasing. Default true. */
   createRecipientAta?: boolean;
@@ -114,7 +119,7 @@ export function resolveReviewTimerSeconds(o: Pick<AgentOptions, "reviewTimerSeco
 const short = (a: string) => (a.length > 12 ? `${a.slice(0, 4)}…${a.slice(-4)}` : a);
 
 export class DemoAgent {
-  readonly o: Required<Omit<AgentOptions, "nextNonce" | "reviewTimerMinutes" | "reviewTimerSeconds" | "checkPricing">> & { nextNonce: () => number; reviewTimerSeconds: number; checkPricing?: CheckPricing };
+  readonly o: Required<Omit<AgentOptions, "nextNonce" | "reviewTimerMinutes" | "reviewTimerSeconds" | "checkPricing" | "vaultFromAmount">> & { nextNonce: () => number; reviewTimerSeconds: number; checkPricing?: CheckPricing; vaultFromAmount?: string };
   decimals = -1;
   senderTokenAccount!: Address;
 
@@ -151,10 +156,10 @@ export class DemoAgent {
       if (msg(e) === "agent token account not found") {
         if (this.o.dryRun) {
           // A dry run sends nothing, so it needs no balance: say what is missing and go on to the plan.
-          this.o.log.text(`note: the agent ${this.sender} holds no tokens of the mint ${this.o.mint} yet. A dry run sends nothing, so the plan below is still made. Before a run that pays, send the agent some of that token; scripts/make-test-mint.ts makes a test token of your own`);
+          this.o.log.text(`note: the agent ${this.sender} holds no tokens of the mint ${this.o.mint} yet. A dry run sends nothing, so the plan below is still made. Before a run that pays, send the agent some of that token: devnet USDC comes from https://faucet.circle.com (Solana Devnet); on a test validator scripts/make-test-mint.ts makes a test token of your own`);
           return;
         }
-        throw new Error(`agent token account not found: the agent ${this.sender} holds no tokens of the mint ${this.o.mint} yet (its token account would be ${this.senderTokenAccount}). Send the agent some of that token before it pays; scripts/make-test-mint.ts makes a test token of your own`);
+        throw new Error(`agent token account not found: the agent ${this.sender} holds no tokens of the mint ${this.o.mint} yet (its token account would be ${this.senderTokenAccount}). Send the agent some of that token before it pays: devnet USDC comes from https://faucet.circle.com (Solana Devnet); on a test validator scripts/make-test-mint.ts makes a test token of your own`);
       }
       throw e;
     }
@@ -175,10 +180,12 @@ export class DemoAgent {
     const priced = this.o.checkPricing;
     let checkMint: Address = mint;
     let checkAmount: bigint;
+    let vaultFrom: bigint | null = null;
     try {
       if (!isAddress(recipient)) throw new Error("recipient is not a valid address");
       if (recipient === this.sender) throw new Error("recipient is the agent itself");
       raw = parseUiAmount(amount, this.decimals);
+      if (this.o.vaultFromAmount !== undefined) vaultFrom = parseUiAmount(this.o.vaultFromAmount, this.decimals);
       checkAmount = raw;
       if (priced) {
         checkMint = priced.mint;
@@ -216,7 +223,11 @@ export class DemoAgent {
     }
 
     // 3. Policy.
-    const policy = decide(nov, risk, this.o.policy);
+    let policy = decide(nov, risk, this.o.policy);
+    // The owner's own rule raises an allow to a review. It changes no other decision.
+    if (vaultFrom !== null && raw >= vaultFrom && policy.final === "allow") {
+      policy = { ...policy, final: "review", action: "vault", why: [...policy.why, `own rule: ${this.o.vaultFromAmount} or more goes through the vault -> review`] };
+    }
     const res: PaymentResult = { recipient, amount, policy, status: "not_sent" };
 
     // 4. Act.
