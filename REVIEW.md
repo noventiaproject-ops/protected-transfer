@@ -606,6 +606,28 @@ Run: `./scripts/test-payout-diff.sh` (optional args `[seed] [random SOL cases] [
 
 ## 5. NOT proven / NOT tested (read all of it)
 
+**Known issues of the devnet programs (review of December 2026)**
+
+Two issues are open in the programs that run on devnet today. Both are fixed in the next program revision, which is deployed to devnet with a new verified build before any mainnet deploy. This section is updated when that revision is live.
+
+*Issue 1 (medium): release of a token vault accepts any token account that the recipient owns.*
+
+- Where: `Token.lean` L289 (`checkTokenAccount recipTa mint …`), described in §2.5.
+- What happens: release needs no signature from the sender or the recipient, so anyone can send it once the timer has passed, and the caller chooses the recipient token account. The program checks the mint, the owner field (the stored recipient) and that the account is initialized and unfrozen. It does not require the recipient's associated token account.
+- Effect: the tokens always land in an account whose owner field is the recipient. A third party can still create a second token account for the recipient and direct the release there. A wallet that watches the associated token account alone then shows no incoming payment. A recipient that is a program or a custodial address, and that can sign for one known token account alone, may be unable to move the tokens.
+- Who is affected: the recipient of a token vault. The sender's exits (cancel before the timer, reclaim after 7 days) are unchanged. SOL vaults are unaffected.
+- Today: the Noventia app and API build release with the recipient's associated token account. The program does not enforce that yet.
+- Planned fix: release pays the recipient's associated token account and no other. When that account does not exist yet, release can create it, paid by the wallet that sends the release. A frozen recipient account still makes release fail, and reclaim stays the sender's way out. Tests for a missing, a frozen and a closed recipient account come with the fix.
+
+*Issue 2 (low): the `rent` field of create has no upper bound.*
+
+- Where: `Token.lean` L146 and L151 (`loadU64 ixPtr 24`, `systemTransfer sysProg authority st rent`); the SOL program reads the same field in its create (`Program.lean` L139, L145).
+- What happens: create moves `rent` lamports from the signer into the vault's state account. The program checks that the state account ends with lamports in it and sets no ceiling on the field. On cancel, release or reclaim those lamports go to the stored sender.
+- Effect: a signer who signs a create built by someone else can lock more SOL than the rent requires until the vault closes. In the create by a delegate (§2.8) the delegate signs and pays, and the lamports go to the owner when the vault closes, so a delegate key can lose SOL up to its balance to the owner.
+- Who is affected: a wallet or an agent key that signs a create transaction it did not build. The loss is bounded by that signer's SOL balance. Token amounts are unaffected.
+- Today: the Noventia API computes the rent from the cluster and takes no rent value from a request. A client that builds create itself should set the field to the rent-exempt minimum and check it before signing.
+- Planned fix: the programs reject a create whose `rent` is above a fixed ceiling set a little over the rent-exempt minimum of the state account.
+
 **Proof scope**
 
 1. **The proofs cover `payoutStep` only.** They do not cover any of the following:
