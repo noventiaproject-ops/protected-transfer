@@ -1,6 +1,6 @@
 # Noventia protected transfer
 
-**The short way in: [QUICKSTART.md](QUICKSTART.md)** takes an empty folder to a created and cancelled vault with the npm package, by copy and paste. The Rust CPI example is in [examples/cpi-rust](examples/cpi-rust/).
+**The short way in: [QUICKSTART.md](QUICKSTART.md)** takes an empty folder to a created and cancelled vault with the SDK package, by copy and paste. The Rust CPI example is in [examples/cpi-rust](examples/cpi-rust/).
 
 **Start here: the [Quickstart](#quickstart)** takes a fresh clone to a vault created and released on your own machine,
 with no devnet SOL and no API key.

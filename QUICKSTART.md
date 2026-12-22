@@ -2,7 +2,7 @@
 
 From an empty folder to a vault that was created and cancelled, by copy and paste. You lock 0.01 SOL for a recipient for 5 minutes, read the vault, cancel it, and get everything back.
 
-You need Linux or macOS, Node.js 20.18 or newer, `curl` and `bzip2`. Nothing here touches mainnet. The programs are on devnet and had no outside audit.
+You need Linux or macOS, Node.js 20.18 or newer, `git`, `curl` and `bzip2`. Nothing here touches mainnet. The programs are on devnet and had no outside audit.
 
 ## 1. The Solana CLI and a wallet for this test
 
@@ -44,9 +44,13 @@ solana balance "$(solana-keygen pubkey wallet.json)" -u "$RPC_URL"
 
 ## 3. The package
 
+The package is not on npm yet, so this step builds it from the repository. It needs `git`.
+
 ```sh
+git clone --depth 1 https://github.com/noventiaproject-ops/protected-transfer.git
+(cd protected-transfer/client && npm ci) && (cd protected-transfer/sdk && npm ci && npm pack --pack-destination ..)
 npm init -y > /dev/null && npm pkg set type=module > /dev/null
-npm install @noventia/protected-transfer@0.2.0 @solana/kit@8.6.0
+npm install ./protected-transfer/noventia-protected-transfer-0.2.0.tgz @solana/kit@8.6.0
 ```
 
 ## 4. The script

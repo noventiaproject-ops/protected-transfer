@@ -4,8 +4,11 @@ Protected Transfer vaults on Solana in six calls. A vault holds SOL or a listed 
 
 Status: devnet. The programs run on devnet at the ids in `DEVNET_PROGRAMS`. They have had no outside audit.
 
+The package is not on npm yet. Build it from a clone of this repository and install the file:
+
 ```sh
-npm install @noventia/protected-transfer @solana/kit@8.6.0
+(cd client && npm ci) && (cd sdk && npm ci && npm pack)
+npm install /path/to/protected-transfer/sdk/noventia-protected-transfer-0.2.0.tgz @solana/kit@8.6.0
 ```
 
 Node.js 20.18 or newer. ES modules and CommonJS, with types.
