@@ -1,5 +1,6 @@
 # Builds both programs with stock Lean, compares them with the recorded hashes and with the bytes on devnet,
-# checks the proofs and runs the tests. Reads only: no secret, no key, no deploy, no transaction.
+# checks the proofs and runs the tests. No secret, no deploy, and nothing is sent to a public cluster. One step runs
+# tests on a validator inside the job, with wallets made for that run alone and removed at its end.
 name: build and check
 
 on:
@@ -131,26 +132,41 @@ jobs:
           cd sdk
           { npm ci && npx tsc --noEmit && npm run build && npm test; } 2>&1 | tee ../logs/test-sdk.log
 
-      # The Rust example is built with the pinned Agave tools and its reclaim test runs in LiteSVM, which needs no
-      # validator and no wallet. cargo build-sbf writes a program address file next to the .so; it is removed in
-      # the same step and is never uploaded. The tests on a local validator are run by hand (examples/cpi-rust/README.md).
-      - name: Rust example (build, reclaim test in LiteSVM)
+      # The Rust example is built with the pinned Agave tools. Its reclaim test runs in LiteSVM. Its other tests run on
+      # a test validator inside this job, with two wallets and a program address made for this run alone: they exist
+      # only in the runner's temporary folder, are used on that validator only, are removed at the end of the step
+      # and are never uploaded.
+      - name: Rust example (build, reclaim test in LiteSVM, tests on a local validator)
         env:
           AGAVE_VERSION: 4.4.2
         run: |
           set -euo pipefail
-          curl -sSfL "https://release.anza.xyz/v${AGAVE_VERSION}/install" -o agave-install.sh
-          sh agave-install.sh 2>&1 | tail -3
+          curl -sSfL "https://release.anza.xyz/v${AGAVE_VERSION}/install" -o "$RUNNER_TEMP/agave-install.sh"
+          sh "$RUNNER_TEMP/agave-install.sh" 2>&1 | tail -3
           export PATH="$HOME/.local/share/solana/install/active_release/bin:$PATH"
-          out="$RUNNER_TEMP/cpi-rust-out"
+          out="$RUNNER_TEMP/cpi-rust-out"; keys="$(mktemp -d "$RUNNER_TEMP/run-keys.XXXXXX")"; rpc=http://127.0.0.1:8899
+          root="$PWD"
+          cleanup() { kill "${validator:-}" 2>/dev/null || true; rm -rf "$keys" "$out"/*-keypair.json; }
+          trap cleanup EXIT
           cd examples/cpi-rust
           {
             solana --version; cargo-build-sbf --version
             cargo build-sbf --sbf-out-dir "$out"
-            rm -f "$out"/*-keypair.json
             sha256sum "$out/vault_cpi_example.so"
             npm ci
             EXAMPLE_SO="$out/vault_cpi_example.so" npm run test:reclaim
+            for k in user authority; do solana-keygen new --no-bip39-passphrase --silent -o "$keys/$k.json" > /dev/null; done
+            authority="$(solana-keygen pubkey "$keys/authority.json")"
+            example="$(solana-keygen pubkey "$out/vault_cpi_example-keypair.json")"
+            solana-test-validator --reset --ledger "$RUNNER_TEMP/cpi-ledger" \
+              --upgradeable-program 98nkVrG2a1agCdsSVQxGjJDZsn5kVrjU7paHbUrkpR5D "$root/program/build/protected_transfer.so" "$authority" \
+              --upgradeable-program 8F9a5e1k4VsgUtiT43ZbdrvrRL3Rb8ptumqmqE2aomVo "$root/program/build/protected_transfer_token.so" "$authority" \
+              --bpf-program "$example" "$out/vault_cpi_example.so" > "$RUNNER_TEMP/validator.log" 2>&1 &
+            validator=$!; trap 'kill "$validator" 2>/dev/null || true' EXIT
+            for i in $(seq 1 120); do solana -u "$rpc" genesis-hash > /dev/null 2>&1 && break; sleep 1; done
+            solana -u "$rpc" genesis-hash > /dev/null
+            for k in user authority; do solana airdrop 100 "$(solana-keygen pubkey "$keys/$k.json")" -u "$rpc" > /dev/null; done
+            RPC_URL="$rpc" EXAMPLE_PROGRAM_ID="$example" KEYPAIR_PATH="$keys/user.json" AUTH_PATH="$keys/authority.json" npm test
           } 2>&1 | tee ../../logs/test-cpi-rust.log
 
       - name: Keep the logs and the built files
