@@ -125,6 +125,34 @@ jobs:
             (cd "examples/$example" && npm ci && npm test && npm run typecheck) 2>&1 | tee "logs/test-$example.log"
           done
 
+      - name: SDK (types, build, tests against the built programs)
+        run: |
+          set -euo pipefail
+          cd sdk
+          { npm ci && npx tsc --noEmit && npm run build && npm test; } 2>&1 | tee ../logs/test-sdk.log
+
+      # The Rust example is built with the pinned Agave tools and its reclaim test runs in LiteSVM, which needs no
+      # validator and no wallet. cargo build-sbf writes a program address file next to the .so; it is removed in
+      # the same step and is never uploaded. The tests on a local validator are run by hand (examples/cpi-rust/README.md).
+      - name: Rust example (build, reclaim test in LiteSVM)
+        env:
+          AGAVE_VERSION: 4.4.2
+        run: |
+          set -euo pipefail
+          curl -sSfL "https://release.anza.xyz/v${AGAVE_VERSION}/install" -o agave-install.sh
+          sh agave-install.sh 2>&1 | tail -3
+          export PATH="$HOME/.local/share/solana/install/active_release/bin:$PATH"
+          out="$RUNNER_TEMP/cpi-rust-out"
+          cd examples/cpi-rust
+          {
+            solana --version; cargo-build-sbf --version
+            cargo build-sbf --sbf-out-dir "$out"
+            rm -f "$out"/*-keypair.json
+            sha256sum "$out/vault_cpi_example.so"
+            npm ci
+            EXAMPLE_SO="$out/vault_cpi_example.so" npm run test:reclaim
+          } 2>&1 | tee ../../logs/test-cpi-rust.log
+
       - name: Keep the logs and the built files
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

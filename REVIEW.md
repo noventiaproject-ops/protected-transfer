@@ -4,7 +4,7 @@ This is for whoever reviews the two on-chain programs before they go to devnet. 
 
 Status: prototype, **not audited**. Devnet only: deployed to devnet by the deployer on 2026-12-02 (the build without security.txt, §0); not on mainnet. Line numbers below refer to this commit.
 
-Token build of 12 December 2026: `Token.lean` gained a fifth instruction, create by an SPL delegate (op 4, §2.8). Devnet runs that build (`c30d809b…f57f`, 11,992 bytes) since the upgrade of 14 December 2026 (slot 533103381); before that devnet ran the token build of 5 December 2026 (`eb5ad11f…5913`, 11,512 bytes). Token build of 15 December 2026: one more check in create, for op 0 and op 4 (§2.7, the rent argument). That build is recorded in §0; devnet runs it since the upgrade of 16 December 2026 (slot 533687094). The SOL program is byte-identical to the one on devnet.
+Token build of 12 December 2026: `Token.lean` gained a fifth instruction, create by an SPL delegate (op 4, §2.8). Devnet runs that build (`c30d809b…f57f`, 11,992 bytes) since the upgrade of 14 December 2026 (slot 533103381); before that devnet ran the token build of 5 December 2026 (`eb5ad11f…5913`, 11,512 bytes). Token build of 15 December 2026: one more check in create, for op 0 and op 4 (§2.7, the rent argument). That build is recorded in §0; devnet runs it since the upgrade of 16 December 2026 (slot 533687094). Builds of 22 December 2026: both programs gained the pause for new creates (ops 5 and 6), the SOL program a ceiling of 5 SOL for one vault, and the token program a list of accepted mints with a ceiling for each. These builds are recorded in §0; devnet runs them since the upgrades of 22 December 2026 (slots 535831256 and 535831336), and the bytes on chain were read back that day and equal the built files.
 
 Devnet program ids (2026-12-01): both programs now accept only their declared devnet id (§0.1). The ids are public addresses supplied by the deployer; no key is in this repository. Nothing was deployed or upgraded by us.
 
@@ -57,14 +57,19 @@ Expected checksums. Current devnet build, with the declared program ids and the 
 
 <!-- current-devnet-build:begin -->
 ```
-b7a9b8e9bae50b3fbe27bc9205c8a0d19e8cb1b3e925dcb9d735bdd78ab62ec9  protected_transfer.so        (7,016 bytes)
-335c22951ca6fa1aaf32b976fda75c79321787e57b88bc0c14dd0dfa55c21f58  protected_transfer_token.so  (12,032 bytes)
+ad87da77d7a87a39059d921df63678a36fdd6ab3b25abb75491323c9652d4467  protected_transfer.so        (11,848 bytes)
+dd2d5f05adfcf232e7583809d7457935593933a4133f7ea47b35561f303d3b23  protected_transfer_token.so  (20,744 bytes)
 ```
 <!-- current-devnet-build:end -->
 
 Both binaries rebuilt byte-identical across separate builds (`cmp`). `scripts/deploy-devnet.sh`, `scripts/test-payout-diff.sh` and `scripts/lean-verify-devnet.sh` accept only these two lines; the deploy script reads them from between the `current-devnet-build` markers above, so the older hashes below cannot be picked up by accident.
 
-The token line is the build of 15 December 2026 with the rent check at create (§2.7), 40 bytes larger than the build of 12 December 2026 with op 4. Devnet runs it since 2026-12-16 (slot 533687094; the same file was deployed again that day in slot 533833274). The build of 12 December ran there from 2026-12-14 (slot 533103381) until then; the tests load it for an upgrade and rollback rehearsal (T11, docs/op4-threat-review.md):
+Both lines are the builds of 22 December 2026 (the pause for new creates, the ceiling of a SOL vault, the list of accepted mints). Devnet runs them since 2026-12-22 (slots 535831256 and 535831336). The builds devnet ran until then:
+
+    b7a9b8e9bae50b3fbe27bc9205c8a0d19e8cb1b3e925dcb9d735bdd78ab62ec9  protected_transfer.so        (7,016 bytes; Lean Verify 4385bd7f…83ba)
+    335c22951ca6fa1aaf32b976fda75c79321787e57b88bc0c14dd0dfa55c21f58  protected_transfer_token.so  (12,032 bytes; Lean Verify 4a35c352…1385)
+
+That token build is the build of 15 December 2026 with the rent check at create (§2.7), 40 bytes larger than the build of 12 December 2026 with op 4. Devnet ran it from 2026-12-16 (slot 533687094; the same file was deployed again that day in slot 533833274) until 2026-12-22. The build of 12 December ran there from 2026-12-14 (slot 533103381) until then; the tests load it for an upgrade and rollback rehearsal (T11, docs/op4-threat-review.md):
 
     c30d809b62751596af0f6d14da1e62808504821e047de62c33e44007b3c1f57f  protected_transfer_token.so  (11,992 bytes; Lean Verify 1547ab0b…1b61)
 
@@ -76,8 +81,8 @@ Lean Verify hashes of the same two builds (SHA-256 of the program bytes up to th
 
 <!-- program-hashes:begin -->
 ```
-devnet 98nkVrG2a1agCdsSVQxGjJDZsn5kVrjU7paHbUrkpR5D lean_verify_sha256=4385bd7f828c76bc1ddf4c97434b7f29b73e1b89625a5609fd9fe4d20e5183ba size=7016 (protected_transfer.so, SOL vault, with security.txt)
-devnet 8F9a5e1k4VsgUtiT43ZbdrvrRL3Rb8ptumqmqE2aomVo lean_verify_sha256=4a35c352ee01d55acb23912d4d4220859673bcb5ad86c620dfcc0e68d2cf1385 size=12032 (protected_transfer_token.so, token vault, with security.txt)
+devnet 98nkVrG2a1agCdsSVQxGjJDZsn5kVrjU7paHbUrkpR5D lean_verify_sha256=3bd084fe004e8396ce5a1d6e9a6280716e36e473a7a74cb944c4ef2605d38b4b size=11848 (protected_transfer.so, SOL vault, with security.txt)
+devnet 8F9a5e1k4VsgUtiT43ZbdrvrRL3Rb8ptumqmqE2aomVo lean_verify_sha256=24f803e9bae30ad95e10484d93dbe7b44531b9f37c99df50a869523b91f99746 size=20744 (protected_transfer_token.so, token vault, with security.txt)
 ```
 <!-- program-hashes:end -->
 
@@ -612,7 +617,7 @@ Two issues are open in the programs that run on devnet today. Both are fixed in 
 
 *Issue 1 (medium): release of a token vault accepts any token account that the recipient owns.*
 
-- Where: `Token.lean` L289 (`checkTokenAccount recipTa mint …`), described in §2.5.
+- Where: `Token.lean` L306 (`checkTokenAccount recipTa mint …`), described in §2.5.
 - What happens: release needs no signature from the sender or the recipient, so anyone can send it once the timer has passed, and the caller chooses the recipient token account. The program checks the mint, the owner field (the stored recipient) and that the account is initialized and unfrozen. It does not require the recipient's associated token account.
 - Effect: the tokens always land in an account whose owner field is the recipient. A third party can still create a second token account for the recipient and direct the release there. A wallet that watches the associated token account alone then shows no incoming payment. A recipient that is a program or a custodial address, and that can sign for one known token account alone, may be unable to move the tokens.
 - Who is affected: the recipient of a token vault. The sender's exits (cancel before the timer, reclaim after 7 days) are unchanged. SOL vaults are unaffected.
@@ -621,7 +626,7 @@ Two issues are open in the programs that run on devnet today. Both are fixed in 
 
 *Issue 2 (low): the `rent` field of create has no upper bound.*
 
-- Where: `Token.lean` L146 and L151 (`loadU64 ixPtr 24`, `systemTransfer sysProg authority st rent`); the SOL program reads the same field in its create (`Program.lean` L139, L145).
+- Where: `Token.lean` L161 and L168 (`loadU64 ixPtr 24`, `systemTransfer sysProg authority st rent`); the SOL program reads the same field in its create (`Program.lean` L156, L166).
 - What happens: create moves `rent` lamports from the signer into the vault's state account. The program checks that the state account ends with lamports in it and sets no ceiling on the field. On cancel, release or reclaim those lamports go to the stored sender.
 - Effect: a signer who signs a create built by someone else can lock more SOL than the rent requires until the vault closes. In the create by a delegate (§2.8) the delegate signs and pays, and the lamports go to the owner when the vault closes, so a delegate key can lose SOL up to its balance to the owner.
 - Who is affected: a wallet or an agent key that signs a create transaction it did not build. The loss is bounded by that signer's SOL balance. Token amounts are unaffected.
