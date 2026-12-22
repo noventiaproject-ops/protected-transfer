@@ -65,7 +65,9 @@ delegate (op 4) since Monday 14 December 2026 (in-place upgrades of the same pro
 533103381; no final deployment). On 14 December the bytes on chain were read back and equal the built token file, and
 the devnet verifier of OtterSec reported the token program as verified at the commit of that build. Since Wednesday
 16 December 2026 (slot 533687094) devnet runs the token build that also refuses a create with no rent at the state
-address; its bytes were read back the same way and the verifier reports it as verified at commit `d900801`. Create by a
+address; its bytes were read back the same way and the verifier reported it as verified at commit `d900801`. The
+on-chain verify record of the token program names commit `d5ec0c3` (read on 21 December 2026), with the same program
+sources as `d900801`. Create by a
 delegate was simulated on devnet with real accounts after the upgrade, and on 15 December 2026 a signed create by a
 delegate was sent there and cancelled by the owner (create
 `5FXbcb1WVVuDFUfAwwV93RiXGfbLCd8v6sHcq2BUbYuotcp6aB92MQPcMkfAsjVQRqFjtMGYtkQPRbEKfi3yrcQy`, cancel
@@ -98,8 +100,10 @@ Release flow (create, then release):
 
 The verified build record (solana-verify / Lean Verify) is published: on 5 December 2026 OtterSec's devnet
 verifier rebuilt both programs from commit `9df105a5a41e42f4a03bd09aeb908f6f08cd17ae` of this repository and its
-hashes equal the on-chain ones, so Solana Explorer shows "Program Source Verified" for both on devnet. The two
-transactions above ran on the build before the 5 December upgrade, which added the security.txt section.
+hashes equalled the on-chain ones, so Solana Explorer showed "Program Source Verified" for both on devnet. The SOL
+program is unchanged since then and its record still names that commit. The token program was upgraded later and
+its record names a later commit: see "Check the bytes on chain" below. The two transactions above ran on the build
+before the 5 December upgrade, which added the security.txt section.
 
 ## Devnet run of 7 December 2026
 
@@ -250,7 +254,7 @@ inputs are produced or about what happens to the outputs.
 
 Taken as given, with no proof here:
 
-- **The compiler.** lean-svm (pinned commit in `program/lakefile.toml`) translates the Lean definitions to sBPF.
+- **The compiler, lean-svm.** [lean-svm](https://github.com/aeyakovenko/lean-svm) (commit `bc9c7a14de2da65a05b34ea42e732fc3f94157cb`, pinned in `program/lakefile.toml`) translates the Lean definitions to sBPF.
   That translation is not proven end to end. lean-svm contains lemmas about individual compiler steps; we found no
   theorem there stating that a compiled program behaves as its Lean definition, and we did not re-check its lemmas.
   The LEMMA project reported two miscompilations in upstream lean-svm (REVIEW.md §5 item 4). The differential test
@@ -263,6 +267,15 @@ Taken as given, with no proof here:
 - **Other programs.** The System program and the classic SPL Token program (`TransferChecked`, `CloseAccount`).
 - **The upgrade authority.** Both programs are upgradeable; the holder of that key can replace the code.
 - **LiteSVM** as a stand-in for a validator in the local tests.
+- **The verified build tool, Lean Verify.** The verified build record comes from the Lean Verify image
+  (`ghcr.io/midtermdev/lean-verify`, tag `4.36.0`, digest pinned in `scripts/lean-verify-devnet.sh`) and from
+  OtterSec's devnet verifier, which rebuilds in that image. We did not review the image or the verifier. Their answer
+  is a rebuild by a third party. The direct check is to build here and compare the bytes on chain yourself
+  ("Check the bytes on chain" below).
+- **slean, for optional local checks alone.** `scripts/check-fast-slean.sh` runs the proofs and the Lean tests with a
+  pinned slean release as a quicker check on a developer's machine. slean is outside the deploy path: the deployed
+  programs, the recorded hashes and the verified builds come from stock Lean 4.36.0, and `program/lean-toolchain`
+  names stock Lean. A result from slean is a hint to rerun with stock Lean, and stock Lean has the last word.
 
 ### Not covered
 
@@ -336,6 +349,48 @@ git clone https://github.com/noventiaproject-ops/protected-transfer.git && cd pr
 - **The axioms of each theorem:** `lake env lean Axioms.lean`, a few seconds more.
 
 Without elan: `curl -sSf https://elan.lean-lang.org/elan-init.sh | sh -s -- -y --default-toolchain none`, then `export PATH="$HOME/.elan/bin:$PATH"`.
+
+### A quicker check with slean
+
+[slean](https://github.com/vjeux/slean) is a drop-in Lean 4 toolchain written in Rust. `./scripts/check-fast-slean.sh` runs the proofs and the Lean tests with one pinned release of it, `vjeux/slean:v4.36.0-slean.1.8.0`: `lake build`, the axioms report, both programs and both example callers, the LiteSVM tests, the differential test with its 6,240 kernel-checked edge cases, and the security.txt test.
+
+- **Checks alone.** The builds that are deployed and the verified builds use stock Lean 4.36.0 through `./scripts/build-program.sh`. `program/lean-toolchain` stays stock, and the script removes what it built when it ends.
+- **Compared on 21 December 2026** in one container, stock Lean 4.36.0 against slean 1.8.0 at commit `289a3f7`: all six `.so` files had the same sha256 (the two programs with and without security.txt, and the two example callers), the axioms report was the same, and every test count was the same with no failure.
+- **Time here:** a clean `lake build` took 47 to 60 s with slean and 45 to 68 s with stock Lean on 12 threads. A build that repeats is where slean saves time: it keeps a cache of built modules and of checked proofs, and a second build of unchanged sources took under 4 s.
+- **What slean keeps on the machine:** a cache in `~/.cache/slean` and in its own toolchain folder, and a background process for about 30 minutes after `lake env lean`. The script turns off slean's download of prebuilt packs (`SLEAN_CDN=0`).
+
+### Independent rebuild (21 Dec 2026)
+
+The Protected Transfer programs were rebuilt from the [public repository](https://github.com/noventiaproject-ops/protected-transfer) and their tests were run with two Lean toolchains, from a cold start.
+
+#### The published run: [post on X by @Vjeux](https://x.com/vjeux/status/2134958397585780904)
+
+- Toolchain: slean 1.8.0 against stock Lean 4.36.0
+- Environment: 4 vCPU, cold, zero cache
+- Built files: All six `.so` files have the same SHA-256 with both toolchains
+- Tests: The 6,240 edge cases of the differential test, each checked by the Lean kernel, pass
+- lake build: 39.0 s with stock Lean, 19.5 s with slean
+- Build plus tests: 80.0 s with stock Lean, 48.3 s with slean, 27.0 s warm
+
+#### Our own check, at commit 289a3f7
+
+- Toolchain: slean 1.8.0 against stock Lean 4.36.0, both in one disposable Linux container with nothing mounted from the host
+- Environment: 12 threads, 6 GB of memory. Cold: build outputs and every slean cache removed, network cut during the timed builds
+- Built files: All six `.so` files have the same SHA-256 with both toolchains. The two deployable programs match the build recorded in the repository
+- Proofs: 0 errors, 0 sorry, the same axioms report with both
+- Tests: The same counts with both and no failure, among them 99 LiteSVM checks and the differential test: 306,240 runs and 6,240 edge cases checked by the Lean kernel
+- lake build, cold: 45 to 68 s with stock Lean (17 runs), 47 to 60 s with slean (4 runs)
+- lake build, warm: 0.2 to 3.8 s with slean, its caches kept. Stock Lean rebuilds in full
+- Build plus tests, cold: 146.6 to 201.9 s with stock Lean, 105.3 to 190.4 s with slean (3 runs each, alternated, the machine busy during the first runs)
+- Build plus tests, warm: 56.9 s with slean, its caches kept
+
+Side by side: from cold, slean's `lake build` took half the time on 4 vCPU in the published run (19.5 s against 39.0 s). On 12 threads, the cold times of the two toolchains fall in the same range. Warm, with its caches kept, slean's `lake build` took under 4 s and build plus tests under a minute.
+
+The deployed programs and the verified builds are built with stock Lean 4.36.0.
+
+[Public CI](https://github.com/noventiaproject-ops/protected-transfer/actions/runs/50869309564): every push rebuilds both programs and compares the hashes with the bytes on devnet.
+
+This checks reproducibility of the build and the tests. It is not a security audit.
 
 ### Linux, or any system with Docker
 
@@ -511,7 +566,7 @@ b7a9b8e9bae50b3fbe27bc9205c8a0d19e8cb1b3e925dcb9d735bdd78ab62ec9  protected_tran
 ```
 <!-- readme-build-hashes:end -->
 
-The token line is the build of 15 December 2026: the build of 12 December 2026 (create by a delegate, op 4) with one more check at create, which refuses a create that would leave the state address with 0 lamports (REVIEW.md §2.7). Devnet runs it since the in-place upgrade of 16 December 2026 (slot 533687094). That day the bytes on chain were read back and equal the built file, a create with a rent argument of 0 was simulated there and refused with `AccountNotRentExempt`, and the devnet verifier of OtterSec reports the token program as verified at commit `d900801`. The same file was deployed once more that day, so the last deploy slot of the program reads 533833274; the bytes on chain were read back again and are the same. From 14 to 16 December 2026 devnet ran the build of 12 December 2026 (`c30d809b…f57f`, 11,992 bytes, slot 533103381).
+The token line is the build of 15 December 2026: the build of 12 December 2026 (create by a delegate, op 4) with one more check at create, which refuses a create that would leave the state address with 0 lamports (REVIEW.md §2.7). Devnet runs it since the in-place upgrade of 16 December 2026 (slot 533687094). That day the bytes on chain were read back and equal the built file, a create with a rent argument of 0 was simulated there and refused with `AccountNotRentExempt`, and the devnet verifier of OtterSec reported the token program as verified at commit `d900801`. The same file was deployed once more that day, so the last deploy slot of the program reads 533833274; the bytes on chain were read back again and are the same. The on-chain verify record of the token program names commit `d5ec0c3` (read on 21 December 2026); `d900801` and `d5ec0c3` hold the same program sources. From 14 to 16 December 2026 devnet ran the build of 12 December 2026 (`c30d809b…f57f`, 11,992 bytes, slot 533103381).
 Before that devnet ran the token build of 5 December 2026 (`eb5ad11f…5913`, 11,512 bytes).
 
 `program/build/base/` holds the lean-svm output alone (the code that runs); `program/build/` holds the files with the
@@ -526,9 +581,21 @@ programs (each loaded at its declared id).
 with the bytes on chain: `scripts/lean-verify-devnet.sh status | build | check | fallback`. A match means the bytes
 on chain are the bytes this commit builds. It does not say the code is correct.
 
-The verified build (solana-verify / Lean Verify) is published. Both programs were verified on devnet on
-5 December 2026 from commit `9df105a5a41e42f4a03bd09aeb908f6f08cd17ae`: read it at
-`https://verify-devnet.osec.io/status/<program id>` or on the program's page in Solana Explorer (devnet).
+The verified build (solana-verify / Lean Verify) is published. Each program has its own verify record on devnet, and
+each record names the commit it was built from. Read from devnet on 21 December 2026:
+
+| Program | Deployed file | Commit in the verify record | Workspace |
+| --- | --- | --- | --- |
+| SOL vault `98nkVrG2a1agCdsSVQxGjJDZsn5kVrjU7paHbUrkpR5D` | `b7a9b8e9bae50b3fbe27bc9205c8a0d19e8cb1b3e925dcb9d735bdd78ab62ec9` (7,016 bytes), on devnet since slot 529815178 | `9df105a5a41e42f4a03bd09aeb908f6f08cd17ae` | `verify-sol` |
+| Token vault `8F9a5e1k4VsgUtiT43ZbdrvrRL3Rb8ptumqmqE2aomVo` | `335c22951ca6fa1aaf32b976fda75c79321787e57b88bc0c14dd0dfa55c21f58` (12,032 bytes), on devnet since slot 533687094 | `d5ec0c302392af5cab78e987c78b6cdc992ac852` | `verify-token` |
+
+The SOL program is unchanged since 5 December 2026, so its record names the commit of that day. The token program was
+upgraded on 14 and 16 December 2026, and its record names the commit of 16 December. The records are the accounts
+`RShSL4V3NorESjadAsEYvvBjB91ivUqReX7kuYHe6HX` (SOL) and `6tG6pgqZRYrMkPHYxeWoaPZYtQG7f7x1dDAVSox8fhrs` (token) of the
+verify program `verifycLy8mB96wd9wqq3WDXQwM4oU6r42Th37Db9fC`. The verifier's own status is at
+`https://verify-devnet.osec.io/status/<program id>` and on the program's page in Solana Explorer (devnet). The
+workflow in `.github/workflows/build-and-check.yml` rebuilds both programs on every push and compares them with these
+hashes and with the bytes on devnet.
 
 `scripts/deploy-devnet.sh` is the devnet deploy script with a check of the deployed bytes. It is locked to the declared devnet ids,
 needs the Agave CLI 4.3.2 or newer, refuses `--final`, and prints public addresses. It does not create or read

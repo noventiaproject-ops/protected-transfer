@@ -106,7 +106,7 @@ Previous recorded binaries (main `1624d6c`, before the declared ids; no longer a
     221f92403938b5c2eafe730fd45d4f187e534aa7757d934748d1b83524807fe8  protected_transfer.so        (6,376 bytes)
     a20a19c393f7b561f5a820c11045b9801e9f5df9fd98051f2baa9778b0c58357  protected_transfer_token.so  (10,872 bytes)
 
-Before that, the SOL binary changed with the on-chain minimum amount (§1.2; previous 6,344-byte build `d0589417…2ba9`). After a deploy, compare the deployed bytes as described in §6. OtterSec's verifier also runs for devnet (https://verify-devnet.osec.io): on 5 December 2026 it rebuilt both programs from commit `9df105a5a41e42f4a03bd09aeb908f6f08cd17ae` of this repository and its hashes equal the on-chain ones (`4385bd7f…83ba` for the SOL vault, `bf3daddb…061d` for the token vault), so Solana Explorer shows "Program Source Verified" for both on devnet. That badge says the deployed program was built from this source. It is not an audit, and comparing the bytes yourself stays the direct check.
+Before that, the SOL binary changed with the on-chain minimum amount (§1.2; previous 6,344-byte build `d0589417…2ba9`). After a deploy, compare the deployed bytes as described in §6. OtterSec's verifier also runs for devnet (https://verify-devnet.osec.io): on 5 December 2026 it rebuilt both programs from commit `9df105a5a41e42f4a03bd09aeb908f6f08cd17ae` of this repository and its hashes equalled the on-chain ones of that day (`4385bd7f…83ba` for the SOL vault, `bf3daddb…061d` for the token vault of 5 December), so Solana Explorer showed "Program Source Verified" for both on devnet. The SOL vault is unchanged since then: its on-chain verify record names commit `9df105a5a41e42f4a03bd09aeb908f6f08cd17ae` and the deployed file is `b7a9b8e9…2ec9` (Lean Verify `4385bd7f…83ba`). The token vault was upgraded on 14 and 16 December 2026: its on-chain verify record names commit `d5ec0c302392af5cab78e987c78b6cdc992ac852` and the deployed file is `335c2295…1f58` (Lean Verify `4a35c352…1385`). Both records were read from devnet on 21 December 2026. That badge says the deployed program was built from this source. It is not an audit, and comparing the bytes yourself stays the direct check.
 
 ### 0.1 Declared program ids (devnet)
 
@@ -605,6 +605,28 @@ Run: `./scripts/test-payout-diff.sh` (optional args `[seed] [random SOL cases] [
 ---
 
 ## 5. NOT proven / NOT tested (read all of it)
+
+**Known issues of the devnet programs (review of December 2026)**
+
+Two issues are open in the programs that run on devnet today. Both are fixed in the next program revision, which is deployed to devnet with a new verified build before any mainnet deploy. This section is updated when that revision is live.
+
+*Issue 1 (medium): release of a token vault accepts any token account that the recipient owns.*
+
+- Where: `Token.lean` L289 (`checkTokenAccount recipTa mint …`), described in §2.5.
+- What happens: release needs no signature from the sender or the recipient, so anyone can send it once the timer has passed, and the caller chooses the recipient token account. The program checks the mint, the owner field (the stored recipient) and that the account is initialized and unfrozen. It does not require the recipient's associated token account.
+- Effect: the tokens always land in an account whose owner field is the recipient. A third party can still create a second token account for the recipient and direct the release there. A wallet that watches the associated token account alone then shows no incoming payment. A recipient that is a program or a custodial address, and that can sign for one known token account alone, may be unable to move the tokens.
+- Who is affected: the recipient of a token vault. The sender's exits (cancel before the timer, reclaim after 7 days) are unchanged. SOL vaults are unaffected.
+- Today: the Noventia app and API build release with the recipient's associated token account. The program does not enforce that yet.
+- Planned fix: release pays the recipient's associated token account and no other. When that account does not exist yet, release can create it, paid by the wallet that sends the release. A frozen recipient account still makes release fail, and reclaim stays the sender's way out. Tests for a missing, a frozen and a closed recipient account come with the fix.
+
+*Issue 2 (low): the `rent` field of create has no upper bound.*
+
+- Where: `Token.lean` L146 and L151 (`loadU64 ixPtr 24`, `systemTransfer sysProg authority st rent`); the SOL program reads the same field in its create (`Program.lean` L139, L145).
+- What happens: create moves `rent` lamports from the signer into the vault's state account. The program checks that the state account ends with lamports in it and sets no ceiling on the field. On cancel, release or reclaim those lamports go to the stored sender.
+- Effect: a signer who signs a create built by someone else can lock more SOL than the rent requires until the vault closes. In the create by a delegate (§2.8) the delegate signs and pays, and the lamports go to the owner when the vault closes, so a delegate key can lose SOL up to its balance to the owner.
+- Who is affected: a wallet or an agent key that signs a create transaction it did not build. The loss is bounded by that signer's SOL balance. Token amounts are unaffected.
+- Today: the Noventia API computes the rent from the cluster and takes no rent value from a request. A client that builds create itself should set the field to the rent-exempt minimum and check it before signing.
+- Planned fix: the programs reject a create whose `rent` is above a fixed ceiling set a little over the rent-exempt minimum of the state account.
 
 **Proof scope**
 
