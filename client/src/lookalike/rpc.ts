@@ -83,7 +83,7 @@ export class SolanaReader {
         const i = next++;
         out[i] = await this.call<ParsedTx | null>("getTransaction", [
           sigs[i],
-          { encoding: "jsonParsed", maxSupportedTransactionVersion: 0, commitment: "confirmed" },
+          { encoding: "jsonParsed", maxSupportedTransactionVersion: 1, commitment: "confirmed" },
         ]);
       }
     };

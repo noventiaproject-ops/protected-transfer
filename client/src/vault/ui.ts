@@ -83,7 +83,7 @@ export interface RpcInstruction { programIdIndex: number; accounts: readonly num
 export interface VaultStatusRpc {
   getAccountInfo(a: Address, c: { encoding: "base64" }): Sent<{ value: AccountValue | null }>;
   getSignaturesForAddress(a: Address, c: { limit: number }): Sent<readonly { signature: string; blockTime?: bigint | number | null; err: unknown }[]>;
-  getTransaction(signature: never, c: { encoding: "json"; maxSupportedTransactionVersion: 0 }): Sent<RpcTransaction | null>;
+  getTransaction(signature: never, c: { encoding: "json"; maxSupportedTransactionVersion: 1 }): Sent<RpcTransaction | null>;
 }
 /** What the two list functions need. */
 export interface VaultListRpc {
@@ -189,7 +189,7 @@ export async function getVaultStatus(rpc: VaultStatusRpc, vault: Address, o: Vau
   let closed: (Found & { at: bigint | null; signature: string; kind: VaultKind }) | null = null;
   let created: (Found & { at: bigint | null; signature: string }) | null = null;
   search: for (const s of sigs) { // newest first
-    const tx = await rpc.getTransaction(s.signature as never, { encoding: "json", maxSupportedTransactionVersion: 0 }).send();
+    const tx = await rpc.getTransaction(s.signature as never, { encoding: "json", maxSupportedTransactionVersion: 1 }).send();
     if (!tx || tx.meta?.err != null) continue;
     const at = tx.blockTime == null ? null : BigInt(tx.blockTime);
     for (const kind of closed ? [closed.kind] : (["sol", "token"] as const)) {
