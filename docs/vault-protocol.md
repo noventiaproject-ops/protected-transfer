@@ -22,9 +22,9 @@ The programs have no fee instruction and no configuration of amounts, delays or 
 | Sender | The account that signs `create`. A wallet or a program derived address (PDA) of a calling program. | Cancel before the release time. Reclaim 7 days after the release time. Receives the rent back in every outcome. |
 | Recipient | The address named at `create`. Must differ from the sender. | Receives the amount on release. Has no instruction of its own and signs nothing. |
 | Anyone | Any fee payer. | Release after the release time. The funds go to the stored recipient whoever sends the transaction. |
-| Noventia | No role in the instructions. | Holds the upgrade authority of the deployment. |
+| Noventia | The upgrade authority of the deployment, and a guardian it can name. | Signs the pause, guardian and mint list instructions (tags 5, 6 and 7). No instruction gives it a vault's funds. Can replace the code of the programs. |
 
-How the sender is recognised: the handlers read the runtime signer flag of the sender account and compare its key with the sender stored in the vault (`Program.lean` lines 130 and 166 to 169, `Token.lean` lines 104 and 234 to 236). The runtime sets that flag for a wallet that signed the transaction and for a PDA whose calling program passed the matching seeds to `invoke_signed`. The vault makes no distinction between the two.
+How the sender is recognised: the handlers read the runtime signer flag of the sender account and compare its key with the sender stored in the vault (`Program.lean` lines 145 and 184 to 187, `Token.lean` lines 140 and 287 to 289). The runtime sets that flag for a wallet that signed the transaction and for a PDA whose calling program passed the matching seeds to `invoke_signed`. The vault makes no distinction between the two.
 
 ## Life of a vault
 
@@ -258,7 +258,7 @@ What a user pays:
 - The network transaction fee.
 - Rent for the vault account (and for the vault token account in the token vault). It is locked while the vault is live and returns to the sender when the vault closes, whatever the outcome.
 
-Compute units measured in LiteSVM against the builds recorded in REVIEW.md §0: SOL create 3,970, cancel 353, release 400; token create 5,634, cancel 3,161, release 3,129. A create that goes through a calling program's CPI measured 5,299 for the whole transaction in the example under `examples/cpi-caller`.
+Compute units measured in LiteSVM against the builds recorded in REVIEW.md §0: SOL create 4,078, cancel 353, release 400; token create 5,893, cancel 3,166, release 3,134. A create that goes through a calling program's CPI measured 5,466 for the whole transaction in the example under `examples/cpi-caller`.
 
 ## Errors
 
@@ -284,7 +284,7 @@ The programs return standard Solana program errors and three custom codes.
 
 Errors from inner calls pass through unchanged: for example a System Program error when the sender cannot pay or the vault address already holds an account, a runtime error when the vault address does not match its seeds, and SPL Token errors for a frozen account.
 
-A note on reading errors: when two conditions fail at once, the handler reports the one it checks earlier. A cancel by the right sender after the timer gives `InvalidArgument`. A cancel by another signer gives `MissingRequiredSignature` at any time.
+A note on reading errors: when two conditions fail at once, the handler reports the one it checks earlier. A cancel by the right sender after the timer gives `InvalidArgument`. In the SOL vault, a cancel by another signer gives `MissingRequiredSignature` at any time. In the token vault it gives `InvalidAccountData` when the refund account is the signer's own, and `InvalidArgument` when it is the sender's.
 
 ## Calling from another program
 
@@ -316,17 +316,18 @@ The full statement is in the [README](../README.md#what-is-proven-what-is-tested
 | Layer | Status |
 | --- | --- |
 | The payout rules: who can cancel, release and reclaim, when, and how the vault balance is split (`payoutStep`) | Proven in Lean at model level: 13 theorems, checked by the Lean kernel on every build. |
-| The instruction handlers: account checks, how the sender flag is computed, where the two shares are credited, `create`, all token transfers | Tested, with no proof. 44 SOL tests and 55 token tests run the compiled programs in LiteSVM. A differential test compared the Lean definition with the compiled programs on 271,135 cases with 0 mismatches. |
+| The recorded sender of a token vault, the rules of the pause and of the mint list, the constant of the SOL ceiling | Proven in Lean at model level: 19 theorems, checked the same way. |
+| The instruction handlers: account checks, how the sender flag is computed, where the two shares are credited, `create` as a whole, all token transfers | Tested, with no proof. 70 SOL tests and 84 token tests run the compiled programs in LiteSVM. A differential test compared the Lean definition with the compiled programs on 271,135 cases with 0 mismatches. |
 | Devnet | Create with cancel and create with release ran for both programs. A SOL reclaim ran on devnet on 14 December 2026; a token reclaim has not run there. A release sent by a wallet other than the sender was confirmed by simulation against devnet and by the LiteSVM tests; the release transactions recorded so far were sent by the sender's wallet. |
-| Calling through CPI | Tested in LiteSVM with the example program. Not run on a validator or on devnet. |
+| Calling through CPI | Tested in LiteSVM with the example programs. The Rust example also runs on a local validator in CI. Not run on devnet. |
 | The compiler from Lean to sBPF, the Lean kernel, the Solana runtime, the System and SPL Token programs | Trusted. |
 | The upgrade authority | Trusted. The holder of that key can replace the code of both programs. |
 
-Known gaps, in addition to the list in the README: a vault at a non-canonical bump, a second `create` at the address of a closed vault, a frozen vault token account and a closed recipient token account are untested.
+Known gaps, in addition to the list in the README: a vault at a non-canonical bump, a second `create` at the address of a closed vault and a closed recipient token account are untested. A frozen vault token account is tested for create by a delegate ([op4-threat-review.md](op4-threat-review.md)).
 
 ## Pause for new creates
 
-Each program has one pause account at the address derived from the seeds `"PAUS"` and the program id. The address is compiled into the program, and every create names it as its last account. An account that was not made yet reads as not paused.
+Each program has one pause account at the address derived from the seeds `"PAUS"` and the program id. The address is compiled into the program. It is the last account of a SOL create, and the one before the mint list in a token create. An account that was not made yet reads as not paused.
 
 | Offset | Size | Field |
 | --- | --- | --- |
@@ -362,7 +363,7 @@ The list has one holder: the upgrade authority, read on chain from the program d
 
 What the list can do: refuse a new token vault for a mint, or above an amount. What it cannot do: touch a vault. A vault whose mint left the list is cancelled, released and reclaimed as before; those instructions do not take the list account.
 
-On devnet the list is planned to hold devnet USDC and one test mint. A mint of your own is refused by the devnet program until it is listed.
+Since 22 December 2026 the list on devnet holds devnet USDC (`4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU`) and one test mint. A mint of your own is refused by the devnet program until it is listed.
 
 ## Versioning
 

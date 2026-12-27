@@ -126,7 +126,7 @@ Pause and revoke are rules of this process and its ledger file. They are not enf
 
 ## Devnet test runs: devnet USDC and pricing the amount for the check
 
-The token vault program on devnet takes listed mints only, as on mainnet, and devnet USDC (`4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU`) is on its list. The example config names it. Test USDC for the agent's wallet comes from Circle's faucet, https://faucet.circle.com: choose Solana Devnet and paste the wallet's address. One vault of a listed mint has a ceiling; `fetchMintList` of the client reads the list and the ceilings.
+The token vault program on devnet takes listed mints only, and devnet USDC (`4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU`) is on its list. The example config names it. Test USDC for the agent's wallet comes from Circle's faucet, https://faucet.circle.com: choose Solana Devnet and paste the wallet's address. One vault of a listed mint has a ceiling; `fetchMintList` of the client reads the list and the ceilings.
 
 The check reads mainnet, where the devnet USDC mint does not exist, so a check that looks at the size of a payment cannot value it. For test runs the config has an option:
 

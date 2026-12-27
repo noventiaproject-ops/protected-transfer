@@ -32,7 +32,7 @@ Keep the caller's own records in a separate account.
 
 | Operation | Data | Accounts |
 | --- | --- | --- |
-| Create | `[0, escrow bump, 6 bytes of padding, 32 bytes of vault create data]` | authority (signer), escrow (writable), vault (writable), recipient, System Program, vault program |
+| Create | `[0, escrow bump, 6 bytes of padding, 32 bytes of vault create data]` | authority (signer), escrow (writable), vault (writable), recipient, System Program, vault program, the vault program's pause account |
 | Cancel | `[1, escrow bump]` | authority (signer), escrow (writable), vault (writable), vault program |
 | Reclaim | `[3, escrow bump]` | authority (signer), escrow (writable), vault (writable), vault program |
 
@@ -42,7 +42,7 @@ The example checks that the callee is the vault program at its published address
 
 ## What was run
 
-Tested with LiteSVM against the same build that runs on devnet. Five tests in [test/cpi.test.mjs](test/cpi.test.mjs) run both compiled programs in LiteSVM, the in-process Solana virtual machine: the vault file `protected_transfer.so` with sha256 `b7a9b8e9bae50b3fbe27bc9205c8a0d19e8cb1b3e925dcb9d735bdd78ab62ec9`, which is the hash of the devnet deployment, and the example program built from [VaultCaller.lean](VaultCaller.lean).
+Tested with LiteSVM against the same build that runs on devnet. Five tests in [test/cpi.test.mjs](test/cpi.test.mjs) run both compiled programs in LiteSVM, the in-process Solana virtual machine: the vault file `protected_transfer.so` with sha256 `ad87da77d7a87a39059d921df63678a36fdd6ab3b25abb75491323c9652d4467`, which is the hash of the devnet deployment, and the example program built from [VaultCaller.lean](VaultCaller.lean).
 
 | Test | Result |
 | --- | --- |
@@ -52,7 +52,7 @@ Tested with LiteSVM against the same build that runs on devnet. Five tests in [t
 | Cancel is refused without the authority's signature, for another authority, and for a direct call without the escrow's signature | pass |
 | Create is refused without the authority's signature, for another callee, and for an unfunded escrow | pass |
 
-Compute units measured in that run, whole transaction: create through CPI 5,299; cancel through CPI 1,557; direct release 400.
+Compute units measured in that run, whole transaction: create through CPI 5,466; cancel through CPI 1,557; direct release 400.
 
 Not run: `solana-test-validator` and a deployment of the example program to devnet. LiteSVM executes the same program bytes with the same runtime rules for CPI and signer seeds, and it is still a different harness from a validator.
 
@@ -106,7 +106,7 @@ On chain, the calling program is limited by three things: the approved amount, t
 
 | Operation | Data | Accounts |
 | --- | --- | --- |
-| CreateDelegated | `[0, delegate bump, 6 bytes of padding, 32 bytes of token vault create data]` | operator (signer), delegate PDA (writable), owner, state (writable), recipient, mint, owner's token account (writable), vault token account (writable), System Program, SPL Token program, token vault program |
+| CreateDelegated | `[0, delegate bump, 6 bytes of padding, 32 bytes of token vault create data]` | operator (signer), delegate PDA (writable), owner, state (writable), recipient, mint, owner's token account (writable), vault token account (writable), System Program, SPL Token program, token vault program, the token vault program's pause account and mint list |
 
 The 32 bytes are the token vault's own layout for op 4: tag 4, nonce, state bump, amount, delay in seconds, rent. The state is `PDA([nonce, owner], token vault program)`: the owner's address seeds it, whoever signs.
 
@@ -114,7 +114,7 @@ The example checks that the callee is the token vault program at its published a
 
 ### What was run
 
-Six tests in [test/cpi-token.test.mjs](test/cpi-token.test.mjs) run the example program and the token vault build of 15 December 2026 (`protected_transfer_token.so`, sha256 `335c22951ca6fa1aaf32b976fda75c79321787e57b88bc0c14dd0dfa55c21f58`) in LiteSVM, with the SPL Token and Associated Token Account programs that LiteSVM bundles. `Approve` and `Revoke` are the real SPL Token instructions.
+Six tests in [test/cpi-token.test.mjs](test/cpi-token.test.mjs) run the example program and the token vault build of 22 December 2026 (`protected_transfer_token.so`, sha256 `dd2d5f05adfcf232e7583809d7457935593933a4133f7ea47b35561f303d3b23`) in LiteSVM, with the SPL Token and Associated Token Account programs that LiteSVM bundles. `Approve` and `Revoke` are the real SPL Token instructions.
 
 | Test | Result |
 | --- | --- |
@@ -125,7 +125,7 @@ Six tests in [test/cpi-token.test.mjs](test/cpi-token.test.mjs) run the example 
 | Refused without the operator's signature, for another operator's PDA, and for another operator that names the approved PDA | pass |
 | Refused for another callee, for an inner instruction other than op 4, and for a PDA without lamports | pass |
 
-Compute units measured in that run: vault token account plus create through CPI in one transaction 22,324; direct cancel by the user 3,161; direct release 3,129.
+Compute units measured in that run: vault token account plus create through CPI in one transaction 22,705; direct cancel by the user 3,166; direct release 3,134.
 
 Not run: a validator, and any devnet transaction. Signature verification is off in LiteSVM; the PDA's signature comes from the runtime's own seed check in both harnesses.
 

@@ -31,9 +31,11 @@ programs are tested. See [what is proven, tested and trusted](#what-is-proven-wh
   recipient's token account is frozen.
 - **Two programs**: `protected_transfer.so` (SOL) and `protected_transfer_token.so` (classic SPL Token,
   `TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA`; Token-2022 and any other token program are rejected).
-- The program code has no fee and no upgrade instruction. It has one switch: the holder of the upgrade authority
-  (or a guardian that holder names) can pause new creates. A vault that exists is out of its reach: cancel, release
-  and reclaim do not read the switch. One SOL vault takes at most 5 SOL. See
+- **Accepted amounts and mints**: one SOL vault takes at most 5 SOL. The token program takes the mints on its list, 8 at
+  most, each with a ceiling for one vault. A mint that is off the list is refused with `Custom(100)`.
+- The program code has no fee and no upgrade instruction. The upgrade authority has two controls over new vaults: a
+  pause in both programs (ops 5 and 6), and the mint list of the token program (op 7). A guardian it names can also
+  pause. A vault that exists is out of their reach: cancel, release and reclaim read neither the pause nor the list. See
   [docs/vault-protocol.md](docs/vault-protocol.md#pause-for-new-creates). The deployment is a separate matter, see
   the next section.
 
@@ -104,7 +106,7 @@ Release flow (create, then release):
 The verified build record (solana-verify / Lean Verify) is published: on 5 December 2026 OtterSec's devnet
 verifier rebuilt both programs from commit `9df105a5a41e42f4a03bd09aeb908f6f08cd17ae` of this repository and its
 hashes equalled the on-chain ones, so Solana Explorer showed "Program Source Verified" for both on devnet. Both
-programs were upgraded later, and their records name a later commit: see "Check the bytes on chain" below. The two transactions above ran on the build
+programs were upgraded later, and their records name a later commit: see "Check the bytes on chain" below. The four transactions above ran on the build
 before the 5 December upgrade, which added the security.txt section.
 
 ## Devnet run of 7 December 2026
@@ -153,7 +155,7 @@ After each cancel the vault was closed.
 
 ## Devnet run of 18 December 2026
 
-Run by the Noventia team on devnet on 18 December 2026, on the token build that devnet runs since 16 December. One
+Run by the Noventia team on devnet on 18 December 2026, on the token build that devnet ran from 16 to 22 December. One
 agent key paid as an SPL delegate of its owner's token account, with test tokens. The recipient check and the
 transaction of the vault came from the agents calls of the Noventia core on its test deployment: each request was a
 message signed by the owner's wallet or by the agent key. The agent key read the transaction before it signed: one
@@ -171,16 +173,19 @@ outside review.
 
 ## What is proven, what is tested, what is trusted
 
-Short version: the Lean proofs are about one Lean function, `payoutStep`. No proof in this repository is about the
-compiled sBPF bytecode, the instruction handlers or the token program as a whole. Those parts rest on tests and on
-the assumptions listed under "Trusted".
+Short version: the Lean proofs cover `payoutStep`, the step that records the sender of a token vault, and the pure
+rules of the pause and of the mint list. No proof in this repository is about the compiled sBPF bytecode, a whole
+instruction handler or the token program as a whole. Those parts rest on tests and on the assumptions listed under
+"Trusted".
 
 ### Proven
 
 Checked by the Lean kernel each time `lake build` runs (`scripts/build-program.sh`). Every theorem is in
-`program/ProtectedTransfer/Verify.lean` and is a statement about `payoutStep` (`program/ProtectedTransfer/Program.lean`),
-the function both programs call to decide how a vault balance is split between recipient and sender. `senderOk`
-is the input flag that the handlers set to "the key equals the stored sender and it signed".
+`program/ProtectedTransfer/Verify.lean`.
+
+**The payout.** Statements about `payoutStep` (`program/ProtectedTransfer/Program.lean`), the function both programs
+call to decide how a vault balance is split between recipient and sender. `senderOk` is the input flag that the
+handlers set to "the key equals the stored sender and it signed".
 
 | Theorem | What it states |
 |---|---|
@@ -199,14 +204,51 @@ is the input flag that the handlers set to "the key equals the stored sender and
 | `minAmount_ge_legacy_rent_exempt_zero` | The constant `minAmount` is at least 890,880, and 128 * 6,960 = 890,880. A fact about two constants. |
 | `payoutStep_ok` and five helper lemmas | The case split of a successful `payoutStep` that the theorems above use. |
 
+**The recorded sender.** Statements about `recordSender` (`program/ProtectedTransfer/Token.lean`), the last step of a
+token create, in lean-svm's memory model. They assume that the two 32-byte ranges do not overlap or wrap.
+
+| Theorem | What it states |
+|---|---|
+| `pubkeyCopy_words` | After a successful 32-byte key copy the four words at the destination are the four words of the source, and the source is unchanged. |
+| `recordSender_records_owner` | After `recordSender` the sender field of the state holds the owner's key. |
+| `recorded_sender_is_owner` | After `recordSender` the key comparison that cancel and reclaim use returns true for the owner's key. |
+
+**The pause and the SOL ceiling.** Statements about `createAllowed` and `setPauseAllowed`
+(`program/ProtectedTransfer/Pause.lean`) and about one constant.
+
+| Theorem | What it states |
+|---|---|
+| `create_allowed_when_never_made` | While the pause account was not made yet, a create may go on. |
+| `create_allowed_iff_flag_zero` | With the pause account made, a create may go on exactly when the flag is 0. |
+| `resume_needs_upgrade_authority` | If writing flag 0 is allowed, the signer is the upgrade authority. |
+| `guardian_only_pauses` | If a write by a guardian is allowed, the flag is 1. |
+| `stranger_cannot_set_pause` | A signer that is neither the upgrade authority nor the guardian may write no flag. |
+| `set_pause_flag_is_bit` | If a write is allowed, the flag is 0 or 1. |
+| `maxAmount_eq` | The constant `maxAmount` equals 5,000,000,000 lamports (5 SOL) and is at least `minAmount`. |
+
+**The mint list.** Statements about the pure rules in `program/ProtectedTransfer/Mints.lean`. A scan returns the entry
+that holds the mint, or 8 when no entry does.
+
+| Theorem | What it states |
+|---|---|
+| `unlisted_mint_rejected` | A mint whose scan found no entry is not listed. |
+| `list_never_made_lists_nothing` | While the list account was not made yet, no mint is listed. |
+| `mint_listed_iff_entry_found` | With the list made, a mint is listed exactly when the scan found an entry inside the list. |
+| `within_cap_iff` | An amount passes exactly when it is at most the mint's ceiling. |
+| `zero_cap_accepts_nothing` | Under a ceiling of 0 the one amount that passes is 0, and a create requires more than 0. |
+| `update_goes_to_own_entry` | A write for a mint that has an entry goes to that entry. |
+| `set_cap_writes_inside_list` | If a write is allowed, it goes to one of the 8 entries. |
+| `removal_needs_own_entry` | If a removal is allowed, the scan found the mint's own entry. |
+| `mSize_eq` | The size of the list account equals its header plus 8 entries of 40 bytes. |
+
 In addition, `program/tests/lean/PayoutDiffEdges.lean` holds 6,240 statements of the form
 `example : run ... = ... := by decide`. Each one is a kernel-checked evaluation of `payoutStep` on one concrete input.
 
 Markers of unfinished or unchecked proofs: a search of every `.lean` file under `program/` for `sorry`, `admit`,
 `axiom`, `native_decide`, `unsafe`, `partial` and `implemented_by` finds no occurrence.
 
-Build and axiom report, run on 7 December 2026 at commit `25e49f59bbb15e609157e480dd48d48727a5cfe3` with Lean 4.36.0 and
-lean-svm `bc9c7a14de2da65a05b34ea42e732fc3f94157cb`. `lake build` ended with "Build completed successfully (49 jobs)".
+Build and axiom report of the [public CI run](https://github.com/noventiaproject-ops/protected-transfer/actions/runs/51778301259) at commit `2df3660cb08b6d10a9d8f184495ef1b85b1fd08e` with Lean 4.36.0 and
+lean-svm `bc9c7a14de2da65a05b34ea42e732fc3f94157cb`. `lake build` ended with "Build completed successfully (55 jobs)".
 `lake env lean Axioms.lean` printed:
 
 ```
@@ -223,24 +265,43 @@ lean-svm `bc9c7a14de2da65a05b34ea42e732fc3f94157cb`. `lake build` ended with "Bu
 'ProtectedTransfer.Verify.reclaim_non_sender_rejected' depends on axioms: [propext, Classical.choice, Quot.sound]
 'ProtectedTransfer.Verify.cancel_non_sender_rejected' depends on axioms: [propext, Classical.choice, Quot.sound]
 'ProtectedTransfer.Verify.minAmount_ge_legacy_rent_exempt_zero' does not depend on any axioms
+'ProtectedTransfer.Verify.pubkeyCopy_words' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ProtectedTransfer.Verify.recordSender_records_owner' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ProtectedTransfer.Verify.recorded_sender_is_owner' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ProtectedTransfer.Verify.create_allowed_when_never_made' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ProtectedTransfer.Verify.create_allowed_iff_flag_zero' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ProtectedTransfer.Verify.resume_needs_upgrade_authority' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ProtectedTransfer.Verify.guardian_only_pauses' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ProtectedTransfer.Verify.stranger_cannot_set_pause' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ProtectedTransfer.Verify.set_pause_flag_is_bit' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ProtectedTransfer.Verify.maxAmount_eq' does not depend on any axioms
+'ProtectedTransfer.Verify.unlisted_mint_rejected' depends on axioms: [propext]
+'ProtectedTransfer.Verify.list_never_made_lists_nothing' depends on axioms: [propext]
+'ProtectedTransfer.Verify.mint_listed_iff_entry_found' depends on axioms: [propext]
+'ProtectedTransfer.Verify.within_cap_iff' depends on axioms: [propext]
+'ProtectedTransfer.Verify.zero_cap_accepts_nothing' depends on axioms: [propext]
+'ProtectedTransfer.Verify.update_goes_to_own_entry' depends on axioms: [propext]
+'ProtectedTransfer.Verify.set_cap_writes_inside_list' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ProtectedTransfer.Verify.removal_needs_own_entry' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ProtectedTransfer.Verify.mSize_eq' does not depend on any axioms
 ```
 
 `propext`, `Classical.choice` and `Quot.sound` are the three standard Lean axioms. `payoutStep_ok` and the helper
 lemmas have no line of their own; the theorems above depend on them, so their axioms are included. In the same run
 `lake env lean tests/lean/PayoutDiffEdges.lean` checked the 6,240 evaluations with no error.
 
-What these proofs are about: the Lean definition, evaluated in lean-svm's model of a Solana program (`SolanaM`
-over `SvmState`). They say what the decision function returns for given inputs. They say nothing about how the
-inputs are produced or about what happens to the outputs.
+What these proofs are about: the Lean definitions, those of the payout and of the recorded sender evaluated in
+lean-svm's model of a Solana program (`SolanaM` over `SvmState`). They say what these functions return, or leave in
+memory, for given inputs. They say nothing about how the inputs are produced or about what happens to the outputs.
 
 ### Tested
 
-- **LiteSVM, compiled programs.** 44 tests of the SOL program (`program/tests/src/main.rs`) and 55 tests of the token
+- **LiteSVM, compiled programs.** 70 tests of the SOL program (`program/tests/src/main.rs`) and 84 tests of the token
   program (`program/tests/src/bin/token.rs`), run against the built `.so` files, the token ones with the SPL Token
   program bundled in LiteSVM. They cover the account checks, wrong signer, wrong recipient, wrong mint, duplicate
-  account slots, the timer boundaries, reclaim after 7 days, Token-2022 rejection and the declared program id.
-  Signature verification is off and the clock is set by the test. The names and results are in `docs/TEST-RUNS.txt`
-  and REVIEW.md §4.
+  account slots, the timer boundaries, reclaim after 7 days, Token-2022 rejection, the declared program id, the SOL
+  ceiling, the pause and the mint list. Signature verification is off and the clock is set by the test. The names are
+  in REVIEW.md §4 and the results in the log of each CI run; `docs/TEST-RUNS.txt` holds the runs of 2 December 2026.
 - **Lean definition against the compiled programs.** `scripts/test-payout-diff.sh` compares `payoutStep` as Lean
   evaluates it with what both `.so` files do for cancel, release and reclaim: 271,135 cases compared, 0 mismatches
   (run of 1 December 2026, seed 20261201, on the build without the security.txt section). Each case goes through
@@ -286,9 +347,12 @@ Neither proven nor tested, or tested in part:
 - No theorem is about the handlers (`create`, `cancel`, `release`, `settle`): that `senderOk` is computed from the
   stored sender and the signer flag, that the two shares are credited to the stored recipient and sender, the
   account checks, the clock read. This wiring is read in review and exercised by the LiteSVM tests.
-- No theorem is specific to the token program. It calls the same `payoutStep` with the vault's token balance; the
-  token transfers, the close of the vault token account and the checks around them are tested, not proven.
-- `create` has no theorem and is outside the differential test.
+- Two parts of the token program have theorems of their own: the recorded sender and the pure rules of the mint list.
+  It calls the same `payoutStep` with the vault's token balance. The token transfers, the close of the vault token
+  account, the scan of the list and the checks around them rest on tests.
+- No theorem is about `create` as a whole, and it is outside the differential test. Its recorded sender, its pause rule
+  and its mint list rules are proven as separate functions. That `create` calls them with the right accounts is
+  exercised by tests.
 - One reclaim has run on devnet, of a SOL vault (section "Devnet run of 7 December 2026"). No token reclaim has run there.
 - A closed recipient token account and vaults at a non-canonical bump are untested. A frozen vault token account and
   a `rent` argument below the rent-exempt minimum are tested for create by a delegate (docs/op4-threat-review.md).
@@ -305,17 +369,27 @@ program/                    Lean 4 programs, proofs, LiteSVM tests (Rust)
   ProtectedTransfer/Program.lean   SOL vault
   ProtectedTransfer/Token.lean     classic SPL Token vault
   ProtectedTransfer/Verify.lean    proofs about payoutStep
+  ProtectedTransfer/Pause.lean     the pause for new creates and its guardian
+  ProtectedTransfer/Mints.lean     the mint list of the token program
   ProtectedTransfer/DeclaredId.lean  declared program ids
+  ProtectedTransfer/PauseIds.lean  addresses of the pause accounts and of the mint list
   SecurityTxt.lean, security-txt.conf  security.txt step and its values
   Axioms.lean                      axioms used by each theorem
   tests/                           LiteSVM tests: src/main.rs (SOL), src/bin/token.rs (token), payout_diff.rs
 client/                     TypeScript clients for the SOL and token programs, lookalike check
                             -> client/README.md
+sdk/                        the package @noventia/protected-transfer -> sdk/README.md
+examples/cpi-rust/          a Rust program that calls both vaults through CPI
+examples/cpi-caller/        two Lean programs that call the vaults through CPI
 examples/demo-agent/        off-chain example payment agent (devnet)
+examples/scheduled-payouts/ payouts on a schedule inside a spending limit (devnet)
 examples/agent-mcp-payment/ an agent asks the Noventia MCP server for a payment through a vault, checks the transaction, signs it (devnet)
 config/devnet-program-ids.json   public devnet addresses
 verify-sol/, verify-token/       entry points for Lean Verify (see below)
 scripts/                    build, test, deploy and verification scripts
+QUICKSTART.md               from an empty folder to a created and cancelled vault
+docs/vault-protocol.md      instructions, accounts, layouts and errors of both programs
+docs/op4-threat-review.md   threat review of create by a delegate
 docs/lean-verify.md         how to compare the bytes on chain with this source
 docs/SELF-REVIEW.md         every way funds can leave a vault, and what covers it
 docs/TEST-RUNS.txt          recorded local test runs
@@ -346,7 +420,7 @@ git clone https://github.com/noventiaproject-ops/protected-transfer.git && cd pr
 ```
 
 - **Toolchain:** Lean 4.36.0 (`leanprover/lean4:v4.36.0`, named in `program/lean-toolchain`). elan downloads it on the first run, about 3 GB on disk; that took 90 s here. Lake fetches the one dependency, lean-svm, at the commit pinned in `program/lake-manifest.json`.
-- **Expected result:** the last line is `Build completed successfully (49 jobs).`, with no `error` line and no `sorry` warning.
+- **Expected result:** the last line is `Build completed successfully (55 jobs).`, with no `error` line and no `sorry` warning.
 - **Expected time:** a clean build took 45 to 68 s in 17 runs on 21 December 2026 (Intel Core i5-11400H, 12 threads, in a Linux container with 6 GB of memory). The largest process used 2.2 GB.
 - **The axioms of each theorem:** `lake env lean Axioms.lean`, a few seconds more.
 

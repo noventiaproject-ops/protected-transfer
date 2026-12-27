@@ -2,7 +2,7 @@
 
 This is for whoever reviews the two on-chain programs before they go to devnet. It lists every check the code makes, what each test exercises, and, most importantly, what is **not** proven or tested.
 
-Status: prototype, **not audited**. Devnet only: deployed to devnet by the deployer on 2026-12-02 (the build without security.txt, §0); not on mainnet. Line numbers below refer to this commit.
+Status: prototype, **not audited**. Devnet only: deployed to devnet by the deployer on 2026-12-02 (the build without security.txt, §0); not on mainnet. Line numbers refer to the build of 15 December 2026 (commit `d5ec0c3`). The table in §1.1, the rows marked "today's source" and the known issues in §5 use the line numbers of the build of 22 December 2026.
 
 Token build of 12 December 2026: `Token.lean` gained a fifth instruction, create by an SPL delegate (op 4, §2.8). Devnet runs that build (`c30d809b…f57f`, 11,992 bytes) since the upgrade of 14 December 2026 (slot 533103381); before that devnet ran the token build of 5 December 2026 (`eb5ad11f…5913`, 11,512 bytes). Token build of 15 December 2026: one more check in create, for op 0 and op 4 (§2.7, the rent argument). That build is recorded in §0; devnet runs it since the upgrade of 16 December 2026 (slot 533687094). Builds of 22 December 2026: both programs gained the pause for new creates (ops 5 and 6), the SOL program a ceiling of 5 SOL for one vault, and the token program a list of accepted mints with a ceiling for each. These builds are recorded in §0; devnet runs them since the upgrades of 22 December 2026 (slots 535831256 and 535831336), and the bytes on chain were read back that day and equal the built files.
 
@@ -111,7 +111,7 @@ Previous recorded binaries (main `1624d6c`, before the declared ids; no longer a
     221f92403938b5c2eafe730fd45d4f187e534aa7757d934748d1b83524807fe8  protected_transfer.so        (6,376 bytes)
     a20a19c393f7b561f5a820c11045b9801e9f5df9fd98051f2baa9778b0c58357  protected_transfer_token.so  (10,872 bytes)
 
-Before that, the SOL binary changed with the on-chain minimum amount (§1.2; previous 6,344-byte build `d0589417…2ba9`). After a deploy, compare the deployed bytes as described in §6. OtterSec's verifier also runs for devnet (https://verify-devnet.osec.io): on 5 December 2026 it rebuilt both programs from commit `9df105a5a41e42f4a03bd09aeb908f6f08cd17ae` of this repository and its hashes equalled the on-chain ones of that day (`4385bd7f…83ba` for the SOL vault, `bf3daddb…061d` for the token vault of 5 December), so Solana Explorer showed "Program Source Verified" for both on devnet. The SOL vault is unchanged since then: its on-chain verify record names commit `9df105a5a41e42f4a03bd09aeb908f6f08cd17ae` and the deployed file is `b7a9b8e9…2ec9` (Lean Verify `4385bd7f…83ba`). The token vault was upgraded on 14 and 16 December 2026: its on-chain verify record names commit `d5ec0c302392af5cab78e987c78b6cdc992ac852` and the deployed file is `335c2295…1f58` (Lean Verify `4a35c352…1385`). Both records were read from devnet on 21 December 2026. That badge says the deployed program was built from this source. It is not an audit, and comparing the bytes yourself stays the direct check.
+Before that, the SOL binary changed with the on-chain minimum amount (§1.2; previous 6,344-byte build `d0589417…2ba9`). After a deploy, compare the deployed bytes as described in §6. OtterSec's verifier also runs for devnet (https://verify-devnet.osec.io): on 5 December 2026 it rebuilt both programs from commit `9df105a5a41e42f4a03bd09aeb908f6f08cd17ae` of this repository and its hashes equalled the on-chain ones of that day (`4385bd7f…83ba` for the SOL vault, `bf3daddb…061d` for the token vault of 5 December), so Solana Explorer showed "Program Source Verified" for both on devnet. The token vault was upgraded on 14 and 16 December 2026, and both programs on 22 December 2026. The deployed files are the two in the block above, and both on-chain verify records name commit `6b5f4af6b8543dcc12b9178528302c23f362a27b`, as read from devnet on 23 December 2026. The verifier has not confirmed these two builds (README "Check the bytes on chain"). That badge says the deployed program was built from this source. It is not an audit, and comparing the bytes yourself stays the direct check.
 
 ### 0.1 Declared program ids (devnet)
 
@@ -137,13 +137,13 @@ Both programs carry a [security.txt](https://github.com/neodyme-labs/solana-secu
 - **What does not change.** The program headers, `.text` (and `.rodata`, which these programs do not have) keep their offsets and bytes. The sBPF v3 loader (solana-sbpf 0.23 / 0.24 `load_with_strict_parser`) reads only the ELF header fields other than `e_shoff`/`e_shnum`/`e_shstrndx` and the program headers; section headers are not read unless debug labels are on. So the code the loader maps is byte-identical to the deployed build: `scripts/test-security-txt.sh` compares every loaded byte with the lean-svm output, and the LiteSVM test output (44 SOL + 54 token tests, compute units included) is identical for both builds. The tool refuses any input that is not laid out the way lean-svm writes it, or that already has the section.
 - **Two implementations.** `scripts/security_txt.py add` is an independent Python version; the test checks that both write the same bytes. `scripts/security_txt.py check` parses the result the way solana-security-txt 1.1.3 does, and `scripts/security-txt-parse` runs that crate's parser itself.
 - **Values** come from `program/security-txt.conf`; `NOVENTIA_PROJECT_URL`, `NOVENTIA_POLICY_URL`, `NOVENTIA_SOURCE_URL` override them for one build. They are baked into the binary: a different URL is a different binary and needs another upgrade. For Lean Verify, which rebuilds from the repository, the final values must be committed in the conf file (the `verify-*/build.sh` scripts ignore the environment). A value starting with `FOUNDER-BLANK` is a placeholder: `deploy-devnet.sh` refuses such a build, and so do the upgrade steps.
-- **Final values (this commit).** `project_url` `https://noventia.xyz`, `policy` `https://github.com/noventiaproject-ops/protected-transfer/blob/main/SECURITY.md`, `source_code` `https://github.com/noventiaproject-ops/protected-transfer`. They are recorded in the block above and in `program/security-txt.conf`. The programs now on devnet hash to the pre-security.txt build until this build is upgraded in place. The upgrade is planned for after the repository is public; it uses the same program ids, no `--final`.
+- **Final values (this commit).** `project_url` `https://noventia.xyz`, `policy` `https://github.com/noventiaproject-ops/protected-transfer/blob/main/SECURITY.md`, `source_code` `https://github.com/noventiaproject-ops/protected-transfer`. They are recorded in the block above and in `program/security-txt.conf`.
 - **Rebuilt on 5 December 2026.** After the `policy` value was changed to the SECURITY.md link, both programs were rebuilt (Lean 4.36.0, `scripts/build-program.sh`) and the three blocks in §0 were recorded again with `scripts/record-security-txt-build.py`. The lean-svm output is unchanged (`6c5fe5db…`, `156bbff8…`); the security.txt test, the LiteSVM tests and the payout-diff test pass on this build, and the Lean Verify image (`scripts/lean-verify-devnet.sh build`) rebuilds the same bytes.
 - **Size.** This build is 7,016 and 11,512 bytes (432 bytes larger than the build devnet ran until 2026-12-05, 6,584 and 11,080). The devnet upgrade of 2026-12-05 (slots 529815178 and 529815262) let the Agave 4.3.2 CLI extend the program data during `solana program deploy`; an explicit `solana program extend` by 432 bytes was refused by that CLI as below its minimum. Read after the upgrade: program data accounts of 7,061 and 11,557 bytes, which is the 45-byte header plus 7,016 and 11,512; `solana program dump` hashes to the two sha256 values in §0, and `scripts/lean-verify-devnet.sh check` printed the same hash built and on chain for both programs.
 
-- **Token build of 12 December 2026 (op 4).** 11,992 bytes, 480 more than the token build on devnet; the lean-svm output alone is 11,560 bytes (`37e3179e…650e`). The SOL build is unchanged. Read on devnet on 12 December 2026 (read-only RPC): the token program data account is 11,557 bytes, the 45-byte header plus 11,512, so the upgrade needs 480 more bytes. The rent-exempt minimum the RPC returned is 30,088,875 lamports for 11,557 bytes and 31,324,875 for 12,037, a difference of 1,236,000 lamports. The upgrade has not been run.
+- **Token build of 12 December 2026 (op 4).** 11,992 bytes, 480 more than the token build on devnet; the lean-svm output alone is 11,560 bytes (`37e3179e…650e`). The SOL build is unchanged. Read on devnet on 12 December 2026 (read-only RPC): the token program data account is 11,557 bytes, the 45-byte header plus 11,512, so the upgrade needs 480 more bytes. The rent-exempt minimum the RPC returned is 30,088,875 lamports for 11,557 bytes and 31,324,875 for 12,037, a difference of 1,236,000 lamports. The upgrade was run on 14 December 2026 (slot 533103381).
 
-`program/build/axioms.log` should list only `[propext, Classical.choice, Quot.sound]` for each theorem in `Axioms.lean`, the three about the recorded sender included (`reclaimDelay_eq` and `minAmount_ge_legacy_rent_exempt_zero` are proved by `decide` and show no axioms). That means no `sorry`, no `native_decide`, and no `bv_decide` native axioms.
+`program/build/axioms.log` should list only `[propext, Classical.choice, Quot.sound]` for each theorem in `Axioms.lean`, the three about the recorded sender included (`reclaimDelay_eq`, `minAmount_ge_legacy_rent_exempt_zero`, `maxAmount_eq` and `mSize_eq` are proved by `decide` and show no axioms). That means no `sorry`, no `native_decide`, and no `bv_decide` native axioms.
 
 ---
 
@@ -175,30 +175,33 @@ Instruction data: byte 0 = op.
 | `89..96` | padding |
 
 
-### 1.1 Entrypoint (`entrypoint` L183–202) and account counts
+### 1.1 Entrypoint (`entrypoint` L201–226) and account counts
 
-- Requires `ix.len >= 1`. Any op other than 0–3 (SOL) or 0–4 (token) fails with `invalidInstructionData`.
+- Requires `ix.len >= 1`. Any op other than 0 to 3, 5 and 6 (SOL) or 0 to 7 (token) fails with `invalidInstructionData`.
 - `progId` is the executing program id that the loader appends after the instruction data (`Input.parseIxOnly`).
-- **Declared id first:** `DeclaredId.checkSolProgramId progId` (`Program.lean` L186; token: `checkTokenProgramId`, `Token.lean` L296) fails with `IncorrectProgramId` unless `progId` is the declared devnet id (§0.1). It runs before the instruction-length and account-count checks.
+- **Declared id first:** `DeclaredId.checkSolProgramId progId` (`Program.lean` L204; token: `checkTokenProgramId`, `Token.lean` L313) fails with `IncorrectProgramId` unless `progId` is the declared devnet id (§0.1). It runs before the instruction-length and account-count checks.
 - Too few accounts fails with `notEnoughAccountKeys` **before** any account is read, so no handler walks past the end of the account list:
 
 | Program | Op | Accounts (order) | Minimum `n` | Where |
 |---|---|---|---|---|
-| SOL | 0 create | sender, vault, recipient, system program | 4 | `Program.lean` L190 |
-| SOL | 1 cancel | sender, vault | 2 | L193 |
-| SOL | 2 release | vault, recipient, sender | 3 | L196 |
-| SOL | 3 reclaim | sender, vault | 2 | L199 |
-| Token | 0 create | sender, state, recipient, mint, senderToken, vaultToken, system, token | 8 | `Token.lean` L300 |
-| Token | 1 cancel | sender, state, mint, vaultToken, senderToken, token | **6** (was 5, fixed) | L303 |
-| Token | 2 release | state, mint, vaultToken, recipientToken, sender, token | 6 | L306 |
-| Token | 3 reclaim | same as cancel | 6 | L309 |
-| Token | 4 create by a delegate | authority, owner, state, recipient, mint, ownerToken, vaultToken, system, token | 9 | L312 |
+| SOL | 0 create | sender, vault, recipient, system program, pause account | 5 | `Program.lean` L208 |
+| SOL | 1 cancel | sender, vault | 2 | L211 |
+| SOL | 2 release | vault, recipient, sender | 3 | L214 |
+| SOL | 3 reclaim | sender, vault | 2 | L217 |
+| SOL | 5 set pause, 6 set guardian | signer, pause account, program data, system program | 4 | L220, L223 |
+| Token | 0 create | sender, state, recipient, mint, senderToken, vaultToken, system, token, pause account, mint list | 10 | `Token.lean` L317 |
+| Token | 1 cancel | sender, state, mint, vaultToken, senderToken, token | **6** (was 5, fixed) | L320 |
+| Token | 2 release | state, mint, vaultToken, recipientToken, sender, token | 6 | L323 |
+| Token | 3 reclaim | same as cancel | 6 | L326 |
+| Token | 4 create by a delegate | authority, owner, state, recipient, mint, ownerToken, vaultToken, system, token, pause account, mint list | 11 | L329 |
+| Token | 5 set pause, 6 set guardian | signer, pause account, program data, system program | 4 | L332, L335 |
+| Token | 7 set mint ceiling | signer, mint list, program data, system program | 4 | L338 |
 
-Each minimum equals the number of slots the handler reads. Every op has a too-few-accounts test (§4).
+Each minimum equals the number of slots the handler reads. Ops 0 to 4 have a too-few-accounts test (§4).
 
 **Duplicate slots.** Every slot every handler reads goes through `AccountView.requireNonDup` (directly, or inside `checkVault` / `checkState` / `checkTokenAccount`). It rejects a slot whose first byte is not the non-duplicate marker `0xFF`, which matters because a duplicate entry is an 8-byte stub and `keyPtr` on it would read the next entry's bytes. No instruction has a legitimate alias, so `resolveDup` is **not used anywhere** (stated in both file headers). Consequence: passing the same key twice in one instruction always fails with `InvalidAccountData`.
 
-### 1.2 `create`: accounts `[sender, vault, recipient, system program]`
+### 1.2 `create`: accounts `[sender, vault, recipient, system program, pause account]`
 
 | Check | Where | Notes |
 |---|---|---|
@@ -215,6 +218,9 @@ Each minimum equals the number of slots the handler reads. Every op has a too-fe
 | **Clock** | `readUnixTime` L86–90 | `sol_get_clock_sysvar` must return 0. `unix_timestamp` is read at byte offset 32 and treated as u64 (negative never happens on a real cluster). |
 | **Rent** | | Not checked by the program. `rent` is just extra lamports the sender adds. The runtime rejects the transaction if the vault ends up below rent-exempt for 96 bytes. |
 | **`amount >= minAmount`** (1,000,000 lamports, `abbrev minAmount` L53), else `Custom(1)` (`errAmountBelowMinimum` L55) | L141 | new this round; checked after `amount > 0` (L140). See §4.4 for why and its limits. |
+| **`amount <= maxAmount`** (5,000,000,000 lamports), else `Custom(3)` (`errAmountAboveMaximum`) | L159, today's source | build of 22 December 2026 |
+| pause account: a slot of its own, the fixed address of this program, and no pause set, else `Custom(2)` | `Pause.requireNotPaused`, called at L144, today's source | an account that was not made yet reads as not paused |
+| sender ≠ program id | L150, today's source | no vault can share the seeds of the pause account |
 
 ### 1.3 `cancel` (op 1) and `reclaim` (op 3): accounts `[sender, vault]`
 
@@ -293,14 +299,15 @@ The mint is checked as length 82, and decimals are read at offset 44.
 
 The state account must not be a dup slot, must be writable, and must have **owner == progId**, length 168 and magic `NOPTKT01`.
 
-### 2.3 `create`: `[sender, state, recipient, mint, senderToken, vaultToken, system, token]`
+### 2.3 `create`: `[sender, state, recipient, mint, senderToken, vaultToken, system, token, pause account, mint list]`
 
 Since the op 4 change the body of create is `createCore authority owner st` (L107–167). Op 0 (`create`, L170–172) passes the sender as both `authority` and `owner`, so every check below reads the sender exactly as before; op 4 is in §2.8.
 
 | Check | Where |
 |---|---|
-| ix ≥ 32 bytes; at least 8 accounts | L109, L300 |
-| **all eight slots** not dup (sender, state, recipient, mint, senderToken, vaultToken, system, token) | L116–124 |
+| ix ≥ 32 bytes; at least 10 accounts | L118, L317, today's source |
+| **all ten slots** not dup: these eight (sender, state, recipient, mint, senderToken, vaultToken, system, token) | L116–124 |
+| and the pause account and the mint list, each inside its own check (the two rows at the end) | `Pause.lean`, `Mints.lean` |
 | sender **signer** + writable; state writable | L125–127 |
 | **recipient ≠ sender** (new; SOL already had it). The duplicate check fires first in practice. | L128 |
 | system program pinned | L129 |
@@ -312,6 +319,9 @@ Since the op 4 change the body of create is `createCore authority owner st` (L10
 | PDA: fund state with `rent`; the state address must then hold lamports, else `AccountNotRentExempt` (§2.7); then `Allocate` + `Assign` **signed** with `[nonce, sender, bump]` | L151–154 |
 | `TransferChecked(senderToken → vaultToken, amount, decimals)`, signed by the sender (unsigned CPI; sender's signature is forwarded) | L156 |
 | state written: sender, recipient, mint, vault key, amount, releaseAt, bump, decimals, nonce | L157–166 |
+| pause account: the fixed address of this program, and no pause set, else `Custom(2)` | `Pause.requireNotPaused`, called at L137, today's source |
+| owner ≠ program id | L139, today's source |
+| mint list: the fixed address of this program, the mint on the list, else `Custom(100)`, and the amount at most its ceiling, else `Custom(3)` | `Mints.requireListed`, called at L165, today's source |
 
 ### 2.4 `cancel` (op 1) and `reclaim` (op 3): `[sender, state, mint, vaultToken, senderToken, token]`
 
@@ -342,7 +352,7 @@ One handler, `cancel (sender) (progId) (op)` L254–272.
 ### 2.6 Reclaim and frozen accounts
 
 - If the issuer freezes the **recipient's** token account, release fails (our state == 1 check) and cancel is closed after the timer. Reclaim is the way out: from `releaseAt + 7 days` the sender gets the tokens back and both accounts are closed. This is tested with the real SPL `FreezeAccount` (§4.2).
-- If the issuer freezes the **vault** token account itself, reclaim also fails (the outgoing `TransferChecked` / `CloseAccount` would be rejected by SPL), and only the mint's freeze authority can thaw it. **Untested** (§5).
+- If the issuer freezes the **vault** token account itself, reclaim also fails (the outgoing `TransferChecked` / `CloseAccount` would be rejected by SPL), and only the mint's freeze authority can thaw it. Tested for a vault made by a delegate (§5 item 7).
 
 ### 2.7 Token amounts and rent
 
@@ -351,20 +361,21 @@ One handler, `cancel (sender) (progId) (op)` L254–272.
 - Rent of the vault token account goes to the **sender** through CloseAccount. Rent of the state account goes to the sender through a direct lamport move. Both are tested with exact lamport equality.
 - **The rent argument at create (build of 15 December 2026).** After the `rent` lamports arrive, create requires the state address to hold more than 0 lamports, else `AccountNotRentExempt`. (`Token.lean` L152, in `createCore`, so op 0 and op 4 alike.) Why: the runtime drops an address left at 0 lamports when the transaction ends, while the tokens have already moved to the vault token account. That account belongs to the state address, and cancel, release and reclaim all read the state first, so the tokens would have no way out. The two earlier token builds accepted such a create (docs/op4-threat-review.md, finding of 14 December 2026).
 - **What the program checks and what the runtime checks.** The program does not read the cluster's rent-exempt minimum: lean-svm at the pinned commit has no call for the Rent sysvar, and the minimum differs between clusters and changes over time (762,200 lamports for 168 bytes on devnet and on mainnet-beta on 15 December 2026, public RPC), so a number written into the program would go stale. The rule is held in two parts. The program refuses a balance of 0. The runtime refuses a transaction that leaves a new account with a balance from 1 lamport up to the minimum less one. Together a create passes when the state address ends with at least the rent-exempt minimum for 168 bytes. Lamports that were at the state address before the create count, and they go to the sender at close. Tests: `token_create_rent_zero_rejected` (§4.2), T5, T9 and T10 in `client/test/token-delegated-threats.test.ts`.
-- **Proofs.** The check adds no theorem and changes none. The 16 statements of `Axioms.lean` and their axiom lists are the same as for the build of 12 December 2026, `recordSender` is still the last step of create, and the SOL program file is byte-identical.
+- **Proofs.** The check adds no theorem and changes none. `Axioms.lean` had 16 statements in that build, with the same axiom lists as for the build of 12 December 2026 (today it has 32, §3); `recordSender` is still the last step of create, and the SOL program file is byte-identical.
 
 ---
 
 ---
 
-### 2.8 `createDelegated` (op 4): `[authority, owner, state, recipient, mint, ownerToken, vaultToken, system, token]`
+### 2.8 `createDelegated` (op 4): `[authority, owner, state, recipient, mint, ownerToken, vaultToken, system, token, pause account, mint list]`
 
 For a payment made by an agent from a token account the owner has delegated to it with SPL `Approve`. Same 32-byte data as op 0. `createDelegated` (L176–179) reads `authority`, then `owner`, then calls the same `createCore` as op 0 with the two roles apart.
 
 | Check | Where |
 |---|---|
-| at least 9 accounts | L312 |
-| authority and owner both not dup, then the seven slots of op 0 | L116–124 |
+| at least 11 accounts | L329, today's source |
+| authority and owner both not dup, then the other slots of op 0 | L116–124 |
+| pause account and mint list: as op 0 | L137 and L165, today's source |
 | **authority signs** and is writable. The owner does **not** sign | L125–126 |
 | recipient ≠ **owner** | L128 |
 | ownerToken: `checkTokenAccount` with owner = **owner** (the key of the second account), whoever signs | L135 |
@@ -387,7 +398,7 @@ Ops 1 to 3, the 168-byte state layout and the PDA seeds of existing vaults are u
 
 ## 3. What the proofs cover, exactly
 
-All theorems are in `Verify.lean`. Those in the first table are about **one function, `payoutStep`** (`Program.lean` L66–82), the pure decision both programs call before moving anything. They are stated over lean-svm's `SolanaM` semantics (`SvmState`). `program/Axioms.lean` prints the axioms of each; all use only the standard three (`reclaimDelay_eq`, by `decide`, may show none). Below, "succeeds" means `payoutStep op ok now rel amt bal s = .ok (toRecipient, toSender) s'`, and `ok` is the `senderOk` flag.
+All theorems are in `Verify.lean`. Those in the first table are about **one function, `payoutStep`** (`Program.lean` L66–82), the pure decision both programs call before moving anything. They are stated over lean-svm's `SolanaM` semantics (`SvmState`). `program/Axioms.lean` prints the axioms of each; all use only the standard three, and the four proved by `decide` (`reclaimDelay_eq`, `minAmount_ge_legacy_rent_exempt_zero`, `maxAmount_eq`, `mSize_eq`) show none. Below, "succeeds" means `payoutStep op ok now rel amt bal s = .ok (toRecipient, toSender) s'`, and `ok` is the `senderOk` flag.
 
 | Theorem | Statement |
 |---|---|
@@ -416,6 +427,29 @@ Three more theorems are about the last step of create, `recordSender` (`Token.le
 
 Their limits: they cover that one step and say nothing about the rest of create (which account is passed as the owner, the checks before it, the CPIs). That `createCore` calls `recordSender` last with the owner's key is code (L166), checked by tests. The non-overlap and no-wrap hypotheses are assumptions about where the loader places the state data and the account key; they hold for the loader's input layout and are not proven here.
 
+Seven theorems are about the pause and the SOL ceiling, and nine about the mint list (build of 22 December 2026). They state the pure rules in `Pause.lean` and `Mints.lean`, which the handlers call:
+
+| Theorem | Statement |
+|---|---|
+| `create_allowed_when_never_made` | `createAllowed false p = true`: while the pause account was not made yet, a create may go on |
+| `create_allowed_iff_flag_zero` | `createAllowed true p = true` exactly when `p = 0` |
+| `resume_needs_upgrade_authority` | writing flag 0 is allowed ⇒ the signer is the upgrade authority |
+| `guardian_only_pauses` | a write by a guardian is allowed ⇒ the flag is 1 |
+| `stranger_cannot_set_pause` | a signer in neither role may write no flag |
+| `set_pause_flag_is_bit` | a write is allowed ⇒ the flag is 0 or 1 |
+| `maxAmount_eq` | `maxAmount = 5000000000` and `minAmount ≤ maxAmount`. A fact about two constants |
+| `unlisted_mint_rejected` | a scan that found no entry ⇒ the mint is not listed |
+| `list_never_made_lists_nothing` | while the list account was not made yet, no mint is listed |
+| `mint_listed_iff_entry_found` | with the list made, a mint is listed exactly when `slot < mSlots` |
+| `within_cap_iff` | `withinCap cap amount = true` exactly when `amount ≤ cap` |
+| `zero_cap_accepts_nothing` | `withinCap 0 amount = true` ⇒ `amount = 0` |
+| `update_goes_to_own_entry` | a write for a mint that has an entry goes to that entry |
+| `set_cap_writes_inside_list` | a write is allowed ⇒ its entry is one of the 8 |
+| `removal_needs_own_entry` | a removal is allowed ⇒ the scan found the mint's own entry |
+| `mSize_eq` | the size of the list account is its header plus 8 entries |
+
+Their limits: they are about these rules alone. That the handlers read the right accounts, scan the list correctly and pass the results to these rules is code, checked by tests.
+
 Helper lemmas (`bind_ok`, `require_ok`, `pure_ok`, `fail_not_ok`, `checkedAdd64_ok`, and private byte-level lemmas for `readU64` / `writeU64`) are used by the above.
 
 **Scope, exactly:** the `payoutStep` theorems say what the decision function returns for given inputs. "A non-sender cannot cancel/reclaim" is proven as "`ok = false` ⇒ failure"; that `ok` really means "key matches stored sender and signed" is code (`Program.lean` L166–169, `Token.lean` L270–272) checked by tests, not proof. Nothing here covers the handlers, account wiring, the Clock read, or any CPI (§5).
@@ -426,7 +460,7 @@ Helper lemmas (`bind_ok`, `require_ok`, `pure_ok`, `fail_not_ok`, `checkedAdd64_
 
 All tests are local LiteSVM runs with **signature verification off**. They use random or fixed test addresses and never create a keypair. Because signatures are off, a "signer" in these tests is only the `is_signer` flag. The tests show that the **program** checks the flag. They cannot show anything about real signatures; that is the runtime's job.
 
-### 4.1 SOL: `program/tests/src/main.rs` (44/44 pass)
+### 4.1 SOL: `program/tests/src/main.rs` (70/70 pass)
 
 | Test | Covers |
 |---|---|
@@ -469,8 +503,20 @@ All tests are local LiteSVM runs with **signature verification off**. They use r
 | `release_min_amount_to_brand_new_recipient` | release of exactly the minimum to a never-funded recipient succeeds; recipient ends with 1,000,000 |
 | `program_loaded_at_declared_id` | every other test runs the program at `98nkVrG2a1agCdsSVQxGjJDZsn5kVrjU7paHbUrkpR5D` (read from `config/devnet-program-ids.json`) |
 | `create_at_other_program_id_rejected` / `cancel_at_other_program_id_rejected` / `release_at_other_program_id_rejected` | same `.so` at a random address ⇒ `IncorrectProgramId`; nothing moved |
+| `create_above_ceiling_rejected` / `create_at_ceiling` | 5 SOL and 1 lamport ⇒ `Custom(3)`; exactly 5 SOL accepted |
+| `create_with_other_pause_account_rejected` / `create_without_pause_account_rejected` | another account in the pause slot is refused; 4 accounts ⇒ `NotEnoughAccountKeys` |
+| `pause_account_not_made_reads_as_not_paused` | creates work before the pause account exists |
+| `pause_by_stranger_rejected` / `pause_with_other_program_data_rejected` / `pause_of_other_account_rejected` | a stranger, with the real program data, with an account of its own making in that slot, and with another account in the pause slot |
+| `pause_flag_two_rejected` | a flag other than 0 and 1, sent by the upgrade authority |
+| `pause_by_upgrade_authority` / `create_while_paused_rejected` | the pause account is made on this use; a create then ⇒ `Custom(2)` |
+| `cancel_while_paused` / `release_while_paused` / `reclaim_while_paused` | the three exits of a vault made before the pause, with exact lamports |
+| `resume_by_stranger_rejected` / `resume_by_upgrade_authority` / `create_after_resume` | the resume, and a create after it |
+| `guardian_named_by_stranger_rejected` / `pause_by_key_not_yet_guardian_rejected` / `guardian_named_by_upgrade_authority` | naming a guardian |
+| `pause_by_guardian` / `resume_by_guardian_rejected` / `cancel_while_paused_by_guardian` | a guardian can pause and cannot resume; a cancel still works |
+| `guardian_removed` / `pause_by_removed_guardian_rejected` | an all-zero key removes the guardian |
+| `pause_with_no_upgrade_authority_rejected` | a program with no upgrade authority: the former authority cannot pause |
 
-### 4.2 Token: `program/tests/src/bin/token.rs` (54/54 pass, against the real SPL Token program bundled in LiteSVM)
+### 4.2 Token: `program/tests/src/bin/token.rs` (84/84 pass, against the real SPL Token program bundled in LiteSVM)
 
 The test mint now has a freeze authority (a fixed test address, no key) so the real SPL `FreezeAccount` (opcode 10) can be used.
 
@@ -526,8 +572,21 @@ The test mint now has a freeze authority (a fixed test address, no key) so the r
 | `token_reclaim_after_release_rejected` | no reclaim after release |
 | `token_program_loaded_at_declared_id` | every other test runs the program at `8F9a5e1k4VsgUtiT43ZbdrvrRL3Rb8ptumqmqE2aomVo` |
 | `token_create_at_other_program_id_rejected` / `token_cancel_at_other_program_id_rejected` | same `.so` at a random address ⇒ `IncorrectProgramId`; no tokens moved |
+| `token_create_with_other_pause_account_rejected` | another account in the pause slot |
+| `token_pause_by_stranger_rejected` / `token_pause_by_upgrade_authority` / `token_create_while_paused_rejected` | the pause; a create while paused ⇒ `Custom(2)` |
+| `token_cancel_while_paused` / `token_release_while_paused` | exits of vaults made before the pause |
+| `token_resume_by_stranger_rejected` / `token_resume_by_upgrade_authority` / `token_create_after_resume` | the resume, and a create after it |
+| `token_create_with_list_not_made_rejected` / `token_create_with_mint_not_listed_rejected` | no list account, or the mint off the list ⇒ `Custom(100)` |
+| `token_set_mint_cap_by_stranger_rejected` / `token_set_mint_cap_by_guardian_rejected` / `token_set_mint_cap_by_upgrade_authority` | the upgrade authority alone writes the list |
+| `token_create_with_other_list_account_rejected` | another account in the list slot |
+| `token_create_above_mint_cap_rejected` / `token_create_at_mint_cap` | one unit above the ceiling ⇒ `Custom(3)`; the ceiling itself accepted |
+| `token_mint_cap_update_keeps_one_entry` / `token_create_above_lowered_cap_rejected` | a new ceiling replaces the old one in the same entry |
+| `token_mint_removal_by_stranger_rejected` / `token_removal_of_unlisted_mint_rejected` / `token_set_cap_for_zero_mint_rejected` | refused writes of the list |
+| `token_mint_removed` / `token_create_after_mint_removed_rejected` | after a removal a create ⇒ `Custom(100)` |
+| `token_release_after_mint_removed` / `token_cancel_after_mint_removed` | a vault whose mint left the list pays out as before |
+| `token_ninth_mint_rejected` / `token_update_in_full_list` / `token_mint_takes_freed_place` | the list holds 8 mints; a removal frees a place |
 
-### 4.3 TS client: `client/test/sol-client.test.ts` (13 tests, real `protected_transfer.so` in LiteSVM via npm `litesvm`) and `client/test/token-client.test.ts` (9 tests)
+### 4.3 TS client: `client/test/sol-client.test.ts` (13 tests, real `protected_transfer.so` in LiteSVM via npm `litesvm`) and `client/test/token-client.test.ts` (10 tests)
 
 Both files load the program at its declared devnet id (read from `config/devnet-program-ids.json`). One new test in each loads the same `.so` at a fixed test address and expects `IncorrectProgramId`.
 
@@ -539,7 +598,7 @@ Both files load the program at its declared devnet id (read from `config/devnet-
 - **Minimum amount, client side** (§4.4): the test reads `abbrev minAmount` from `Program.lean` and checks it equals `MIN_AMOUNT_LAMPORTS`; `MIN − 1` is rejected; an override of 0 cannot let 1,000 lamports through (the override only raises the floor); `getMinimumAmount` returns the larger of the program minimum and the live value.
 - **Minimum amount, on chain:** hand-built creates (client check bypassed by patching the amount bytes) with 1,000 and `MIN − 1` lamports are rejected with `custom program error: 0x1`; exactly the minimum creates and releases to a brand-new address.
 
-`client/test/token-client.test.ts` (9 tests, real `protected_transfer_token.so` with the SPL Token and ATA programs bundled in npm `litesvm`): create through `prepareTokenCreate` (PDA, bump, state layout and `fetchTokenVault` match `Token.lean`); cancel before the timer; release by a third party after the timer (early and second release rejected); cancel at the timer rejected, reclaim rejected before `releaseAt + 7 days` and for a non-sender, accepted after; wrong mint; Token-2022 (client and on chain ⇒ `IncorrectProgramId`); recipient == sender; too few accounts for all four instructions ⇒ `NotEnoughAccountKeys`.
+`client/test/token-client.test.ts` (10 tests, real `protected_transfer_token.so` with the SPL Token and ATA programs bundled in npm `litesvm`): create through `prepareTokenCreate` (PDA, bump, state layout and `fetchTokenVault` match `Token.lean`); cancel before the timer; release by a third party after the timer (early and second release rejected); cancel at the timer rejected, reclaim rejected before `releaseAt + 7 days` and for a non-sender, accepted after; wrong mint; Token-2022 (client and on chain ⇒ `IncorrectProgramId`); recipient == sender; too few accounts for all four instructions ⇒ `NotEnoughAccountKeys`.
 
 `client/test/token-delegated.test.ts` (10 tests, the token build of 12 December 2026; the delegation is made with the real SPL `Approve` and ended with the real `Revoke`):
 
@@ -556,7 +615,7 @@ Both files load the program at its declared devnet id (read from `config/devnet-
 
 Run on 12 December 2026 with this build: 9/9. In LiteSVM, replacing a program is `addProgram` at the same address. That shows the new code reads old state; it is not a run of the upgradeable loader (§5 item 11).
 
-`client/test/lookalike.test.ts` (7 tests) covers the off-chain lookalike check. It has nothing to do with on-chain safety. Client total on this branch: `npm test` reports 62/62 (node:test count, includes the case and spec-vector files).
+`client/test/lookalike-complete.test.ts` (2 tests) covers the off-chain lookalike check, which has no part in the programs. Client total in the public CI run 51778301259: 81 tests, 78 passed, 0 failed, 3 skipped. The three are the rehearsals against earlier token builds, which need files that are outside git (client/README.md).
 
 `examples/demo-agent/` (13 tests; the token program is loaded at its declared id) is an example payment agent built on the token client and the lookalike check. It is off-chain, sends nothing in tests (LiteSVM, mocked Noventia HTTP) and adds nothing to what the programs guarantee.
 
@@ -598,7 +657,7 @@ Run: `./scripts/test-payout-diff.sh` (optional args `[seed] [random SOL cases] [
 | SOL (3,120 edge + 200,000 random) | 179,571 | 37,356 | 67,367 | 37,281 | 34,137 | 3,430 | 23,549 |
 | Token (3,120 edge + 100,000 random) | 91,564 | 19,026 | 34,585 | 18,974 | 17,220 | 1,759 | 11,556 |
 
-- **Not compared, and why.** op 0 and op ≥ 4 never reach `payoutStep` in either `.so`: the entrypoint sends op 0 to `create`, which returned `NotEnoughAccountKeys` with the 2 or 6 accounts given, and rejects op ≥ 4 with `InvalidInstructionData` (in the token build of 12 December 2026, op 4 goes to `createDelegated`, which also stops at the account count; ops 5 and above are rejected as before). Lean's `payoutStep` returns `InsufficientFunds` when `amount > vaultLamports`, else `InvalidInstructionData`, for these ops. Those Lean answers are recorded and kernel-checked (edge set) but are **not** a comparison with the binary. Also, a SOL account with 0 lamports does not exist, so a SOL `vaultLamports = 0` case cannot reach `payoutStep` (the `.so` returned `IllegalOwner` for all 2,107 such cases). `vaultLamports = 0` is covered through the token program, where a 0 token balance is a real state.
+- **Not compared, and why.** op 0 and op ≥ 4 never reach `payoutStep` in either `.so`: the entrypoint sends op 0 to `create`, which returned `NotEnoughAccountKeys` with the 2 or 6 accounts given, and rejects op ≥ 4 with `InvalidInstructionData` (in the token build of 12 December 2026, op 4 goes to `createDelegated`, which also stops at the account count; in the builds of 22 December 2026, ops 5 and 6, and op 7 in the token program, go to the pause and mint list handlers, and ops above them are rejected as before). Lean's `payoutStep` returns `InsufficientFunds` when `amount > vaultLamports`, else `InvalidInstructionData`, for these ops. Those Lean answers are recorded and kernel-checked (edge set) but are **not** a comparison with the binary. Also, a SOL account with 0 lamports does not exist, so a SOL `vaultLamports = 0` case cannot reach `payoutStep` (the `.so` returned `IllegalOwner` for all 2,107 such cases). `vaultLamports = 0` is covered through the token program, where a 0 token balance is a real state.
 - **Release and `senderOk`:** the program always passes `false` for release. For all 90,907 release cases, the Lean side was also evaluated with the other `senderOk` value, and the result was identical.
 - **The harness can see a difference.** As a negative control, three mutants of the Lean definition were run locally against the same `.so` (5,000 + 2,500 random cases plus the edges) and then reverted; nothing was committed.
   - `now <= releaseAt` for cancel: 110 mismatches.
@@ -635,7 +694,7 @@ Two issues are open in the programs that run on devnet today. Both are fixed in 
 
 **Proof scope**
 
-1. **The proofs cover `payoutStep` only.** They do not cover any of the following:
+1. **The proofs cover pure rules and one step:** `payoutStep`, the recorded sender of a token create, and the rules of the pause and of the mint list (§3). They do not cover any of the following:
    - the handlers (`create` / `cancel` / `release` / `settle`, including the shared cancel/reclaim handler),
    - that `senderOk` is computed from the right bytes,
    - that `settle` credits the accounts the theorem calls "recipient" and "sender",
@@ -670,13 +729,13 @@ Two issues are open in the programs that run on devnet today. Both are fixed in 
 
 **Untested or known gaps**
 
-7. **Frozen vault token account.** If the mint's freeze authority freezes the **vault's own** token account, release, cancel and **reclaim all fail**; only the freeze authority can thaw it. **Untested.** (A frozen *recipient* account is handled by reclaim and is tested, §2.6.)
+7. **Frozen vault token account.** If the mint's freeze authority freezes the **vault's own** token account, release, cancel and **reclaim all fail**; only the freeze authority can thaw it. **Tested for a vault made by a delegate** (T6 in `client/test/token-delegated-threats.test.ts`). (A frozen *recipient* account is handled by reclaim and is tested, §2.6.)
 8. **Rent edge cases:**
-   - a `rent` argument below rent-exempt (expected: the runtime rejects the transaction) is untested;
+   - a `rent` argument below rent-exempt is refused by the runtime. This is tested for create by a delegate (T5 in `client/test/token-delegated-threats.test.ts`) and untested for the SOL vault;
    - the tiny-amount gap is **closed** by the on-chain `minAmount` (§4.4). Remaining limit: it covers a 0-byte recipient only while the rent rate stays ≤ 7,812 lamports/byte.
 9. **Token flow, other:** if the recipient's token account is closed, release fails until someone recreates a recipient-owned account (anyone can create the recipient's ATA); not tested. Reclaim does not touch the recipient account, so it should still work after 7 days (also not tested for this case).
 10. **Clock**: `unix_timestamp` is validator-voted and can drift by seconds. Timers of minutes and the 7-day window are fine; exact boundaries (`now == releaseAt`, `releaseAt + 7 days − 1 s`) are tested only in LiteSVM with a set clock.
-11. **No fuzzing** of the instruction handlers or account inputs (the §4.5 random differential test covers only `payoutStep`'s numeric inputs, against one valid account layout), no compute-budget stress test, and no automated test against a real upgradeable-loader deploy. **Devnet runs so far (updated 7 December 2026):** both programs are deployed on devnet (2 December 2026, upgraded in place on 5 December 2026), the SOL program ran create then cancel and create then release on 2 December 2026 (four transactions, README "Devnet demo"), and both programs ran the same two flows on 7 December 2026 on the current build (README "Devnet run of 7 December 2026"). There is **no devnet reclaim yet**: one SOL vault is left open, and its reclaim opens on 2026-12-14T20:29:26Z. The checks of `scripts/deploy-devnet.sh` recorded in §6 are its refusing paths and `--selftest-ids` / `--selftest-compare`.
+11. **No fuzzing** of the instruction handlers or account inputs (the §4.5 random differential test covers only `payoutStep`'s numeric inputs, against one valid account layout), no compute-budget stress test, and no automated test against a real upgradeable-loader deploy. **Devnet runs of these flows:** both programs are deployed on devnet (2 December 2026, upgraded in place on 5 December 2026), the SOL program ran create then cancel and create then release on 2 December 2026 (four transactions, README "Devnet demo"), and both programs ran the same two flows on 7 December 2026 on the build of 5 December (README "Devnet run of 7 December 2026"). One SOL reclaim ran on devnet on 14 December 2026. No token reclaim has run there. The checks of `scripts/deploy-devnet.sh` recorded in §6 are its refusing paths and `--selftest-ids` / `--selftest-compare`.
 12. **Deploy-time trust is outside the code.** Whoever holds the **upgrade authority** can replace the program. "Noventia has no role" needs the program to be deployed **immutable** (`--final`) or with the authority set to none (`solana program set-upgrade-authority <id> --final`). Neither has happened, and the deploy script deliberately does not do it.
 13. **Token-2022 is rejected, not supported.** Classic SPL Token only, by design.
 14. **Declared-id check: tested, not proven.** `checkSolProgramId` / `checkTokenProgramId` are covered by LiteSVM tests (right id runs, other id ⇒ `IncorrectProgramId`) and by an `lddw`-immediate scan of both ELFs, not by a Lean theorem. The three public addresses come from the deployer; whether he holds the matching keypairs is checked only at deploy time (`solana address -k`, §6).
@@ -685,9 +744,9 @@ Two issues are open in the programs that run on devnet today. Both are fixed in 
    - The three theorems about `recordSender` cover the recording step alone (§3). That the owner account passed to it is the holder of the source token account rests on `checkTokenAccount` (code + tests).
    - Inside the delegated amount the delegate chooses the recipient, the amount and the delay. The chain enforces the amount limit and the owner's cancel window; any other limit (per recipient, per day) is off-chain policy of the agent.
    - The delegate pays the state rent and does not get it back; it goes to the owner when the vault closes. Tested.
-   - Untested for op 4: a frozen owner token account, non-canonical bumps, and a rent argument below the minimum (the same gaps as op 0).
+   - Untested for op 4: non-canonical bumps (the same gap as op 0). A frozen owner token account and a rent argument below the minimum are tested (T5 and T6, docs/op4-threat-review.md).
    - After a rollback a client that sends op 4 gets `InvalidInstructionData` until the program is upgraded again; the SPL delegation stays in place, so the delegate can still move tokens with a plain SPL transfer inside the delegated amount.
-   - The upgrade rehearsal and the rollback rehearsal replace the program in LiteSVM. Neither the devnet upgrade nor a rollback on devnet has been run, and this build has had no devnet transaction.
+   - The upgrade rehearsal and the rollback rehearsal replace the program in LiteSVM. The devnet upgrade was run on 14 December 2026, and a signed create by a delegate and its cancel ran there on 15 December 2026 (README). No rollback has been run on devnet.
 16. **Not audited.**
 
 Fixed in earlier rounds: token cancel now needs 6 accounts (was 5); `requireNonDup` on every slot (the old "duplicate-slot handling" gap); token create rejects recipient == sender. Fixed this round: the SOL minimum amount is enforced on chain (`minAmount`, §4.4), closing the client-only gap; the LiteSVM rent value is corrected (650,240).

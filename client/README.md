@@ -96,7 +96,7 @@ Typed parts:
 
 `parseVaultError` accepts the `err` value of an RPC answer, a thrown error that carries it, or its text. It returns `null` for anything that is not an instruction error of the vault programs.
 
-Tests: `test/vault-client.test.ts`, 8 tests against both compiled programs in LiteSVM: create, cancel, release by a third party, reclaim after 7 days, the refusals as typed errors, Token-2022 refusal, error parsing and stages. Tested with LiteSVM against the same build that runs on devnet. This vault client has not been run on devnet yet.
+Tests: `test/vault-client.test.ts`, 10 tests against both compiled programs in LiteSVM: create, cancel, release by a third party, reclaim after 7 days, the refusals as typed errors, Token-2022 refusal, error parsing and stages. Tested with LiteSVM against the same build that runs on devnet. This vault client has not been run on devnet yet.
 
 The full protocol is in [docs/vault-protocol.md](../docs/vault-protocol.md). The lower-level builders this module uses are in `src/sol` and `src/token` (sections 2 and 3).
 
@@ -165,7 +165,7 @@ catch (e) { const t = explainVaultError(e, { operation: "cancel", kind: "sol" })
 
 **Cost of a create.** `previewCreateCost` reads the rent from the cluster and returns `rent.vaultAccount`, `rent.vaultTokenAccount` (token vault), `rent.total`, `networkFee` (5,000 lamports per signature, no priority fee), `protocolFee` (the programs charge nothing, so it is `0n`), `lamportsOut`, `tokensOut`, `lamportsBackOnClose` (the rent returns to the sender when the vault closes, however it closes), `netCostLamports` and `amountAccepted` (`false` for a SOL amount under 0.001 SOL). A token release into a wallet without a token account for the mint also needs the rent of that account, paid by whoever sends the release; it is outside the preview.
 
-**Error texts.** `VAULT_ERROR_TEXT` has one entry per code, `VAULT_ERROR_TEXT_BY_OPERATION` has narrower ones where the operation says what the code means (a refused cancel after the release time reads "Cancel window is over"). The codes are the twelve of `VaultErrorCode` plus five that the System Program and the SPL Token program answer inside a vault instruction: `InsufficientLamports`, `TokenInsufficientFunds`, `TokenOwnerMismatch`, `TokenAccountFrozen`, `VaultAlreadyExists`. `Custom(1)` has three meanings; pass `kind` so the token meaning is chosen for a token vault. `explainVaultError` reads the `err` value of an RPC answer, log text and the SolanaError that @solana/kit throws. It returns `null` for failures that are not instruction errors (network, expired blockhash, a declined signature request).
+**Error texts.** `VAULT_ERROR_TEXT` has one entry per code, `VAULT_ERROR_TEXT_BY_OPERATION` has narrower ones where the operation says what the code means (a refused cancel after the release time reads "Cancel window is over"). The codes are the fifteen of `VaultErrorCode` plus five that the System Program and the SPL Token program answer inside a vault instruction: `InsufficientLamports`, `TokenInsufficientFunds`, `TokenOwnerMismatch`, `TokenAccountFrozen`, `VaultAlreadyExists`. `Custom(1)` has three meanings; pass `kind` so the token meaning is chosen for a token vault. `explainVaultError` reads the `err` value of an RPC answer, log text and the SolanaError that @solana/kit throws. It returns `null` for failures that are not instruction errors (network, expired blockhash, a declined signature request).
 
 **What was run.** `test/vault-ui.test.ts`, 12 tests against both compiled programs in LiteSVM: every state of a SOL and of a token vault, an address used again, a vault created by a delegate, both lists, the cost preview against the real balance changes, the error texts against real refusals, and the error that `sendTransaction(...).send()` of @solana/kit throws when its preflight simulation fails. LiteSVM keeps no transaction history and has no `getProgramAccounts`, so the tests answer those two calls from the transactions they sent themselves.
 
@@ -210,7 +210,7 @@ Instruction builders for `program/ProtectedTransfer/Program.lean`, built on `@so
 
 | | Accounts (in order) | Data | Who signs |
 |---|---|---|---|
-| `create` | sender (w, s), vault (w), recipient, system program | `[0, nonce u32 LE, bump, 0, 0, amount u64, delay u64, rent u64]` (32 bytes) | sender |
+| `create` | sender (w, s), vault (w), recipient, system program, pause account | `[0, nonce u32 LE, bump, 0, 0, amount u64, delay u64, rent u64]` (32 bytes) | sender |
 | `cancel` | sender (w, s), vault (w) | `[1]` | sender, before `releaseAt` (`now < releaseAt`) |
 | `release` | vault (w), recipient (w), sender (w) | `[2]` | nobody in the list; any fee payer, from `releaseAt` on (`now >= releaseAt`) |
 | `reclaim` | sender (w, s), vault (w) | `[3]` | sender, from `releaseAt + 7 days` on (`now >= releaseAt + 7 days`, nobody released) |
@@ -290,8 +290,8 @@ Builders for the classic SPL Token vault program (`program/ProtectedTransfer/Tok
 
 | Instruction | Builder | Accounts, in order (Token.lean) | Data | Who signs / when |
 |---|---|---|---|---|
-| create | `getTokenCreateInstruction`, or `prepareTokenCreate(rpc, …)` (checks the accounts before building) | sender (w, s), state (w), recipient, mint, senderToken (w), vaultToken (w), system program, token program | 32 bytes: `[0]` op 0, `[1..5]` nonce u32 LE, `[5]` bump, `[6..8]` padding, `[8..16]` amount, `[16..24]` delay, `[24..32]` rent | sender; 1 to 86 400 s timer |
-| create by a delegate | `getTokenCreateDelegatedInstruction` | authority (w, s), owner, state (w), recipient, mint, ownerToken (w), vaultToken (w), system program, token program | the 32 bytes of create with op 4 | the SPL delegate of `ownerToken`; not on devnet yet |
+| create | `getTokenCreateInstruction`, or `prepareTokenCreate(rpc, …)` (checks the accounts before building) | sender (w, s), state (w), recipient, mint, senderToken (w), vaultToken (w), system program, token program, pause account, mint list | 32 bytes: `[0]` op 0, `[1..5]` nonce u32 LE, `[5]` bump, `[6..8]` padding, `[8..16]` amount, `[16..24]` delay, `[24..32]` rent | sender; 1 to 86 400 s timer |
+| create by a delegate | `getTokenCreateDelegatedInstruction` | authority (w, s), owner, state (w), recipient, mint, ownerToken (w), vaultToken (w), system program, token program, pause account, mint list | the 32 bytes of create with op 4 | the SPL delegate of `ownerToken`; on devnet since 14 December 2026 |
 | cancel | `getTokenCancelInstruction` | sender (w, s), state (w), mint, vaultToken (w), senderToken (w), token program | `[1]` | sender, before `releaseAt` (`now < releaseAt`) |
 | release | `getTokenReleaseInstruction` | state (w), mint, vaultToken (w), recipientToken (w), sender (w), token program | `[2]` | anyone, when `now >= releaseAt` |
 | reclaim | `getTokenReclaimInstruction` | same as cancel | `[3]` | sender, when `now >= releaseAt + 7 days` |
@@ -303,7 +303,7 @@ Builders for the classic SPL Token vault program (`program/ProtectedTransfer/Tok
 - Settle (cancel, release, reclaim) pays tokens, then `CloseAccount` on the vault token account (its rent goes to the sender), then the state account's lamports go to the sender. Extra tokens someone pushes into the vault follow the balance: to the sender on cancel/reclaim, to the recipient on release.
 - The refund account must be owned by the stored sender; the payout account must be owned by the stored recipient. A frozen recipient account makes release fail; reclaim after 7 days is the way out.
 - No minimum amount for tokens (amounts are token base units; `amount > 0`).
-- Create by a delegate (op 4): the state PDA is derived from the owner and the state records the owner as the sender, so cancel, reclaim and every refund are the owner's, and both rents go to the owner. The delegate signs create and pays the state rent. The SPL Token program checks the delegation and its remaining amount. This instruction is in the source and the local tests; the token program on devnet does not have it yet.
+- Create by a delegate (op 4): the state PDA is derived from the owner and the state records the owner as the sender, so cancel, reclaim and every refund are the owner's, and both rents go to the owner. The delegate signs create and pays the state rent. The SPL Token program checks the delegation and its remaining amount. The token program on devnet has this instruction since 14 December 2026.
 - Read helpers: `decodeTokenVault`, `fetchTokenVault`, `canCancelToken` / `canReleaseToken` / `canReclaimToken`.
 
 ```ts

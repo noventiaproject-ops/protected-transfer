@@ -215,7 +215,7 @@ bash ../../scripts/build-program.sh        # if program/build/protected_transfer
 npm test && npm run typecheck
 ```
 
-17 tests, local only: the real `protected_transfer_token.so` in LiteSVM with LiteSVM's SPL Token and ATA
+18 tests, all local: the real `protected_transfer_token.so` in LiteSVM with LiteSVM's SPL Token and ATA
 programs, signature checks off, fixed test addresses, mocked Noventia HTTP (allow, review, block, 503,
 non-JSON, no verdict, unknown decision, timeout, network error), a hand-built history of the agent replayed
 offline for the lookalike check, and the global `fetch` replaced so any real network call fails the run.

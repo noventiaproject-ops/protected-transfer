@@ -2,7 +2,7 @@
 
 From an empty folder to a vault that was created and cancelled, by copy and paste. You lock 0.01 SOL for a recipient for 5 minutes, read the vault, cancel it, and get everything back.
 
-You need Linux or macOS, Node.js 20.18 or newer, `git`, `curl` and `bzip2`. Nothing here touches mainnet. The programs are on devnet and had no outside audit.
+You need Linux or macOS, Node.js 22.18 or newer, `git`, `curl` and `bzip2`. Nothing here touches mainnet. The programs are on devnet and had no outside audit.
 
 ## 1. The Solana CLI and a wallet for this test
 

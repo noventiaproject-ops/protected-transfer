@@ -11,7 +11,7 @@ The package is not on npm yet. Build it from a clone of this repository and inst
 npm install /path/to/protected-transfer/sdk/noventia-protected-transfer-0.2.0.tgz @solana/kit@8.6.0
 ```
 
-Node.js 20.18 or newer. ES modules and CommonJS, with types.
+Node.js 20.18 or newer to use the package, 22.18 or newer to build it from this repository. ES modules and CommonJS, with types.
 
 ## The six calls
 

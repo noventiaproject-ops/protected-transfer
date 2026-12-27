@@ -2,22 +2,22 @@
 
 Status: a review by the authors of their own code, written on 2 December 2026. No third party has looked at it. On 2 December 2026 both programs were deployed to the devnet ids and read back from the public devnet RPC; the hashes are in REVIEW.md §0. The programs' `maxDelay` is 86,400 s. The SDK default timer is 60 s (SDK range 30–86,400 s), which the program does not see.
 
-Update of 12 December 2026: the token program gained create by a delegate (op 4, row K1b). That token build is recorded in REVIEW.md §0, was tested locally. Update of 14 December 2026: devnet runs that token build since the upgrade in slot 533103381; create by a delegate was simulated there with real accounts, and on 15 December 2026 a signed create by a delegate was sent there and cancelled by the owner (signatures in README.md). Update of 15 December 2026: create refuses a state address left with 0 lamports (op 0 and op 4, `T:152`, REVIEW.md §2.7); that token build is recorded in REVIEW.md §0, and devnet runs it since the upgrade of 16 December 2026 (slot 533687094). `T:` and `V:` line numbers were moved to this commit. The SOL program is unchanged.
+Update of 12 December 2026: the token program gained create by a delegate (op 4, row K1b). That token build is recorded in REVIEW.md §0, was tested locally. Update of 14 December 2026: devnet runs that token build since the upgrade in slot 533103381; create by a delegate was simulated there with real accounts, and on 15 December 2026 a signed create by a delegate was sent there and cancelled by the owner (signatures in README.md). Update of 15 December 2026: create refuses a state address left with 0 lamports (op 0 and op 4, `T:152`, REVIEW.md §2.7); that token build is recorded in REVIEW.md §0, and devnet runs it since the upgrade of 16 December 2026 (slot 533687094). Line numbers refer to the build of 15 December 2026 (commit `d5ec0c3`). Update of 22 December 2026: both programs gained the pause for new creates, the SOL program a ceiling of 5 SOL for one vault, and the token program the mint list (REVIEW.md §1.1, §1.2 and §2.3).
 
 How to read it. Every row names the path funds could take, the line that governs it, and what blocks a wrong outcome. The last column says how strongly:
 
 | Tag | Meaning |
 |---|---|
-| **PROVED** | A Lean theorem in `Verify.lean`. Every theorem is about `payoutStep` only (`Program.lean:66-82`), the pure function that decides who gets what. |
+| **PROVED** | A Lean theorem in `Verify.lean`. Unless a row says otherwise, the theorem is about `payoutStep` (`Program.lean:66-82`), the pure function that decides who gets what. |
 | **DIFF** | `payoutStep` compared with the compiled `.so` on 271,135 inputs, 0 mismatches (REVIEW.md §4.5). Evidence that falls short of a proof. |
 | **TESTED** | A LiteSVM test passes against the real `.so` (and the real SPL Token program for the token vault). Test names are in `program/tests/src/main.rs` (`M`) and `program/tests/src/bin/token.rs` (`K`). Signature verification is off in those tests, so a "signer" is the `is_signer` flag. |
 | **RUNTIME** | The Solana runtime or the SPL Token program enforces it. We rely on it and do not prove or re-test it beyond the tests that exercise it. |
 | **CODE** | Visible in the code, no dedicated test or proof. |
 | **NOT COVERED** | Nothing proves or tests it. Listed again in section 5. |
 
-File codes: `P` = `program/ProtectedTransfer/Program.lean`, `T` = `Token.lean`, `D` = `DeclaredId.lean`, `V` = `Verify.lean` (all in `program/ProtectedTransfer/`). `TM` = `program/tests/src/bin/timer.rs` on branch `vault-timer-limits` at `1025548` (tests of `releaseAt`; not in this branch). `L` = lean-svm at `bc9c7a14de2da65a05b34ea42e732fc3f94157cb` (`LeanSVM/Input.lean`, `LeanSVM/CPI.lean`, a separate repository; line numbers were read in a local clone at that commit).
+File codes: `P` = `program/ProtectedTransfer/Program.lean`, `T` = `Token.lean`, `D` = `DeclaredId.lean`, `V` = `Verify.lean` (all in `program/ProtectedTransfer/`). `TM` = `program/tests/src/bin/timer.rs` on branch `vault-timer-limits` at `1025548` (tests of `releaseAt`; that branch is outside the public repository). `L` = lean-svm at `bc9c7a14de2da65a05b34ea42e732fc3f94157cb` (`LeanSVM/Input.lean`, `LeanSVM/CPI.lean`, a separate repository; line numbers were read in a local clone at that commit).
 
-Test runs for this document (local, offline, 2026-12-02, the unchanged `.so` files with the hashes in REVIEW.md): SOL `44 passed, 0 failed`; token `54 passed, 0 failed` (full output in `docs/TEST-RUNS.txt`).
+Test runs for this document (local, offline, 2026-12-02, the unchanged `.so` files with the hashes in REVIEW.md): SOL `44 passed, 0 failed`; token `54 passed, 0 failed` (full output in `docs/TEST-RUNS.txt`). The public CI run 51778301259 on the builds of 22 December 2026: SOL `70 passed, 0 failed`; token `84 passed, 0 failed`.
 
 ---
 
@@ -86,13 +86,15 @@ State account: a PDA of the program, 168 bytes (`T:39`, `T:50-60`). Tokens sit i
 
 ## 3. What the proofs say, exactly
 
-All 16 theorems listed in `program/Axioms.lean` print only standard axioms or none (REVIEW.md §3). Thirteen state, for `payoutStep op ok now releaseAt amount balance`:
+All 32 theorems listed in `program/Axioms.lean` print only standard axioms or none (REVIEW.md §3). Thirteen state, for `payoutStep op ok now releaseAt amount balance`:
 
 - success implies exactly one of: cancel with `ok` and `now < releaseAt` returning `(0, balance)`; release with `releaseAt <= now` returning `(amount, balance - amount)`; reclaim with `ok` and `releaseAt + 7 days <= now` (no wrap) returning `(0, balance)` (`V:46`);
 - the two payouts add up to the balance and leave nothing behind (`V:126`, `V:143`);
 - only these three operations can pay out (`V:155`).
 
 Three state, for the last step of create in lean-svm's memory model: after `recordSender` the sender field of the state holds the owner's 32-byte key, and the comparison cancel and reclaim use returns true for that key (`V:354`, `V:414`, `V:426`). They assume the state data and the key do not overlap and do not wrap.
+
+Sixteen state the pure rules of the pause, the constant of the SOL ceiling and the rules of the mint list (`V:443-525`, listed in REVIEW.md §3).
 
 The theorems do not say anything about: the handlers (the rest of create included), which accounts receive the numbers, how `ok` is computed, the Clock read, any CPI, PDA derivation, account checks, or the compiler. Those are TESTED or CODE in the tables above.
 
@@ -101,7 +103,7 @@ The theorems do not say anything about: the handlers (the rest of create include
 1. **The step from the proof to the accounts.** "Funds go only to the stored sender or recipient" is proved for the numbers and rests on code review plus tests for the accounts that receive them (`P:116-117`, `P:169`, `P:181`; `T:242-243`, `T:269`, `T:289`).
 2. **Compiler and loader.** The `.so` is trusted to behave like the Lean definitions. The differential test (271,135 cases, 0 mismatches, REVIEW.md §4.5) is evidence for these two binaries only. Third-party work found silent miscompilations in lean-svm earlier (REVIEW.md §5 item 4); more may exist.
 3. **CPI effects.** lean-svm models a CPI as a stub, so the effect of `CloseAccount`, `TransferChecked` and the system calls is assumed and checked in LiteSVM with the real SPL Token program.
-4. **No fuzzing of handlers, no compute-budget stress test, no automated test against a real upgradeable-loader deploy** (REVIEW.md §5 item 11). Devnet runs so far (updated 7 December 2026): the SOL program ran create then cancel and create then release on 2 December 2026 (README "Devnet demo"), and both programs ran the same two flows on 7 December 2026 (README "Devnet run of 7 December 2026"); there is no devnet reclaim yet.
+4. **No fuzzing of handlers, no compute-budget stress test, no automated test against a real upgradeable-loader deploy** (REVIEW.md §5 item 11). Devnet runs of these flows: the SOL program ran create then cancel and create then release on 2 December 2026 (README "Devnet demo"), and both programs ran the same two flows on 7 December 2026 (README "Devnet run of 7 December 2026"). One SOL reclaim ran on devnet on 14 December 2026. No token reclaim has run there.
 
 ## 5. Honest gaps (read all of it)
 
@@ -109,7 +111,7 @@ Funds could leave or become stuck in ways the programs do not govern:
 
 1. **Upgrade authority.** Both programs are upgradeable. Whoever holds the upgrade authority can replace the code with code that moves any vault's funds. The authority is the deployer address (`config/devnet-program-ids.json`). The `--final` step has not happened. Until it does, "the program has no admin" describes the code and not the deployment. README.md says so.
 2. **Closing the program.** The upgrade authority can also close the program, after which vaults cannot be settled. Same fix as item 1.
-3. **Issuer freeze (token vault).** If the mint's freeze authority freezes the vault token account, release, cancel and reclaim all fail. Untested. USDC has such an authority.
+3. **Issuer freeze (token vault).** If the mint's freeze authority freezes the vault token account, release, cancel and reclaim all fail. Tested for a vault made by a delegate (docs/op4-threat-review.md, T6). USDC has such an authority.
 4. **Frozen or closed sender token account (token vault).** Cancel and reclaim pay into the stored sender's token account (`T:269`, state must be 1). If it is frozen, they fail; if it is closed, they fail until someone recreates it (anyone can create an associated token account). Untested for the closed case.
 5. **Recipient problems.** Release fails if the recipient token account is frozen (tested, `K:285`) or closed (untested), and for SOL if the recipient cannot be credited. Reclaim after 7 days is the way out (tested for the frozen case, `K:305`).
 6. **Creation can be blocked by a donation (token vault).** `T:138` needs an empty vault token account. If someone deposits one unit into the vault token account of a known `(sender, nonce)` before `create`, that create fails; the sender picks another nonce. Liveness only. Untested.
@@ -124,13 +126,13 @@ Funds could leave or become stuck in ways the programs do not govern:
 15. **Mainnet.** Neither program exists on mainnet (read-only check on 2026-12-02, see section 6; both were deployed to devnet later that day). The current build accepts only the devnet ids, so it cannot run at a mainnet address.
 16. **No third-party review.** Nothing in this document replaces one.
 17. **Clock.** `releaseAt` follows the cluster clock (validator-voted `unix_timestamp`), which can differ from UTC wall time by some seconds; the stored value counts.
-18. **Create by a delegate (op 4).** The program does not read the delegation; the SPL Token program checks it. Inside the delegated amount the delegate chooses recipient, amount and delay; the owner's tools are the cancel window and `Revoke`. The delegate does not get the state rent back. The devnet upgrade to this build has not been run; the upgrade rehearsal and the rollback rehearsal are LiteSVM program swaps (REVIEW.md §4.3, §5 item 15).
+18. **Create by a delegate (op 4).** The program does not read the delegation; the SPL Token program checks it. Inside the delegated amount the delegate chooses recipient, amount and delay; the owner's tools are the cancel window and `Revoke`. The delegate does not get the state rent back. The devnet upgrade to this build was run on 14 December 2026; the upgrade rehearsal and the rollback rehearsal are LiteSVM program swaps (REVIEW.md §4.3, §5 item 15).
 
 ## 6. Checks run for this document
 
 | Check | Result |
 |---|---|
-| Devnet ids on chain, public RPC, read-only, 2026-12-02 17:19 (Europe/Warsaw) | `getAccountInfo` returned null on devnet and on mainnet for both `98nkVrG2…pR5D` and `8F9a5e1k…aomVo`. The deployer address `6FswgyFa…u3H` exists on devnet only, as a plain system account with 5 SOL. Neither program is deployed. |
+| Devnet ids on chain, public RPC, read-only, 2026-12-02 17:19 (Europe/Warsaw) | `getAccountInfo` returned null on devnet and on mainnet for both `98nkVrG2…pR5D` and `8F9a5e1k…aomVo`. The deployer address `6FswgyFa…u3H` exists on devnet only, as a plain system account with 5 SOL. At that time neither program was deployed. Both were deployed to devnet later that day. |
 | `program/` hashes | The recorded `.so` hashes in REVIEW.md §0 match a local rebuild (`scripts/lean-verify-devnet.sh selftest`). |
 | `.so` hashes | `sha256sum` and Lean Verify hashes of the local copies equal REVIEW.md (`6c5fe5db…24b3`, `156bbff8…9cc3`; trimmed `7a7f975b…e8cd`, `91f8ae17…f7d6`). |
 | SOL LiteSVM tests (`pt-tests`) | 44 passed, 0 failed (output: `docs/TEST-RUNS.txt`) |
