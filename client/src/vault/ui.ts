@@ -6,7 +6,7 @@
  * transaction, and nothing holds a key.
  */
 import { getAddressEncoder, getBase58Encoder, type Address } from "@solana/kit";
-import { MIN_AMOUNT_LAMPORTS, RECLAIM_DELAY_SECONDS, VAULT_SIZE, decodeVault } from "../sol/index.ts";
+import { MAX_AMOUNT_LAMPORTS, MIN_AMOUNT_LAMPORTS, RECLAIM_DELAY_SECONDS, VAULT_SIZE, decodeVault } from "../sol/index.ts";
 import { TOKEN_ACCOUNT_SIZE, TOKEN_STATE_SIZE, decodeTokenVault } from "../token/index.ts";
 import { DEVNET_PROGRAMS, errorText, parseVaultError, type VaultErrorCode, type VaultOperation } from "./index.ts";
 
@@ -274,7 +274,7 @@ export interface CreateCostPreview {
   lamportsBackOnClose: bigint;
   /** What the create costs the sender for good when the vault is released: the network fee. */
   netCostLamports: bigint;
-  /** SOL vault: false when `amount` is under the program minimum of 1,000,000 lamports. Always true for a token vault with amount > 0. */
+  /** SOL vault: false when `amount` is under the program minimum of 1,000,000 lamports or above its ceiling of 5 SOL. A token vault: true for any amount > 0; the ceiling of the mint stands on the mint list and is not read here. */
   amountAccepted: boolean;
 }
 
@@ -298,7 +298,7 @@ export async function previewCreateCost(
     lamportsOut: (p.kind === "sol" ? p.amount : 0n) + total + networkFee,
     tokensOut: p.kind === "token" ? p.amount : 0n,
     lamportsBackOnClose: total, netCostLamports: networkFee,
-    amountAccepted: p.kind === "sol" ? p.amount >= MIN_AMOUNT_LAMPORTS : p.amount > 0n,
+    amountAccepted: p.kind === "sol" ? p.amount >= MIN_AMOUNT_LAMPORTS && p.amount <= MAX_AMOUNT_LAMPORTS : p.amount > 0n,
   };
 }
 

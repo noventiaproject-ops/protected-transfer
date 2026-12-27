@@ -263,6 +263,8 @@ test("cost preview: what leaves the wallet at create and what comes back at clos
   send(w, STRANGER, (await tokenVault.cancel({ sender: SENDER, state: tc.state, stored })).instructions);
   assert.equal(bal(w, SENDER) - tm, t.lamportsBackOnClose);
   assert.equal((await previewCreateCost(rpc, { kind: "sol", amount: 999_999n })).amountAccepted, false);
+  assert.equal((await previewCreateCost(rpc, { kind: "sol", amount: 5n * SOL })).amountAccepted, true);
+  assert.equal((await previewCreateCost(rpc, { kind: "sol", amount: 5n * SOL + 1n })).amountAccepted, false);
   assert.equal((await previewCreateCost(rpc, { kind: "sol", amount: SOL, signatures: 2 })).networkFee, 2n * FEE);
 });
 
